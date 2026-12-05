@@ -1,0 +1,1217 @@
+==========================================================================================================================
+PART 2: THE GAME ATLAS (for big ideas: vehicles, things held with both hands, the old man's body, the sky, Chiquito, multiplayer)
+Game 1.0.3, mod API 1. First the stable tools in detail (A), then how the game is built inside with real names (B), then complete
+mods tested in the game (C). Legend: [OML] = stable API, keeps working. [INT] = internals (real names from the game's code, src/...):
+they work today and may change with an update; if an update breaks a mod, the modder fixes it. Prefer [OML]; use [INT] only when OML
+has no way, in a few clearly named lines.
+
+WHICH TOOL FOR WHICH IDEA (use these; do not rebuild them with internals or fake them with loose objects):
+- Something held in the hands (a gun, a tool, a bottle): OML.player.hold or a shop item with `hold` (A1, recipes b, g).
+- Riding or sitting on something of yours: OML.player.seat; your own drivable vehicle: OML.vehicles.add (A2, A3, recipe c).
+- The mower or the golf carts faster, bigger, higher, jumping, with new parts: OML.mower / OML.vehicles (A3, recipes a, f).
+- The old man jumps, flies, bounces, flips, dances, spins on the floor: OML.player.body (A6, recipe j). Never only the camera.
+- Paint, stains, marks on the grass and the ground: OML.world.paint (A5). Never flat discs floating over the grass.
+- Chiquito comes in another vehicle (helicopter, boat, rocket, horse): OML.chiquito.vehicle in setup (A8, recipe i). Never a separate
+  vehicle that lands next to his pickup (the pickup would still come).
+- A game between players (tag, races, scores): OML.players() for everyone's position + OML.net (A7, recipes h, k).
+- Night, storm, rain, time of day: OML.sky (A4, recipe e). A character that walks and talks: recipe d.
+- A livestream app (gifts, chat) changes the game: OML.local.onMessage (A9, recipe l). Never keys pressed by the app.
+
+== A1. HANDS: SOMETHING HELD WITH ONE OR TWO HANDS [OML] ========================================================================
+
+OML.player.hold(spec) → handle. On foot (also seated in golf carts and in OML.player.seat). Fingers really close around the handle.
+  spec.object: your THREE.Object3D (added to the scene by itself; visible only while held) · or spec.item: the id of one of YOUR
+    OML.shop.add items (without object: that item's own model in the hand). With item, it is held while that item is in the hands.
+  spec.when: () => bool (optional extra condition) · spec.follow: 'view' (default: moves with the eyes) | 'body' (only turns with the body)
+  spec.view: { pos: [x, y, z], rot: [x, y, z] } where the OBJECT'S ORIGIN sits from the eyes: x right, y up, -z forward (meters,
+    radians). A long gun with its grip at the origin: [0.14, -0.27, -0.13]. A tool held low on the right: [0.22, -0.35, -0.35].
+    The eyes are just above it: nothing taller than ~0.08 m over the barrel (a tank, a scope) or it covers the screen; put it under.
+  spec.right / spec.left: { at, thumb, palm, pose, elbow, on }. Leave one out and that hand does what the game does.
+    at: the point the hand closes around (the CENTER of the handle), in the object frame.
+    thumb: the direction along the handle where the thumb and index finger are. Pistol grip: up ([0, 1, 0], or tilted with the grip).
+      Rifle forend or broom held from below: toward the front ([0, 0, -1]). Steering rim at 3 o'clock: along the rim ([0, 1, 0]).
+    palm: where the palm faces, from the hand toward the handle. Right hand on a pistol grip: [-1, 0, 0] (the hand is on the right
+      side). Left hand under a forend: [0.35, 0.94, 0] (palm up, a bit to the right).
+    pose: 'grip' (fist around ~3 cm), 'pistol' (grip with the index on the trigger), 'gripFat' (~5 cm), 'can' (can or bottle ~6.5 cm),
+      'ball' (~9 cm), 'pinch' (thumb and index: a stick, a card), 'open', 'flat', 'point', 'relax', 'knob', or { index, middle, ring,
+      pinky, thumb } with 0 (open) to 1 (closed) each.
+    on: a part of the object (its name, or a THREE.Object3D) whose frame at/thumb/palm are in: the hand moves with that part (the pump
+      of a shotgun, a wand that dips, a steering wheel that turns).
+    elbow: [x, y, z] from the shoulder in the view frame (default: out, down and a bit back).
+  Without object and item, at/thumb/palm are in the VIEW frame: the hands alone (wave, punch, pray, cover the eyes).
+  Handle: .active · .object (what is held now; with item, the game's item: its parts by name with .getObjectByName) · .set({ view,
+    right, left, when }) · .toWorld([x, y, z]) / .dirToWorld([x, y, z]) (object frame → world, this frame: muzzle, aim) · .remove().
+  ANIMATION WITH KEYFRAMES: handle.play(keys, { loop }) → Promise when done. keys = [{ t: seconds, view: { pos, rot }, right: { at, pose },
+    left: { at, pose }, parts: { partName: { pos, rot } } }, ...] in order; what a key leaves out is the normal pose; smooth between keys.
+    Recoil:  [{ t: 0 }, { t: 0.04, view: { pos: [0.14, -0.25, -0.05], rot: [0.22, 0, 0] } }, { t: 0.25 }]
+    Pump:    [{ t: 0.25 }, { t: 0.4, parts: { fore: { pos: [0, 0.045, -0.21] } }, left: { at: [0, 0.045, -0.21] } }, { t: 0.55 }]
+  A SHOP ITEM HELD THIS WAY: OML.shop.add({ ..., hold: { view, right, left }, onPrimary, onUse, onKey, hints }) and OML.shop.hold(id)
+    = its handle (for play). Then the left click never throws it, friends see the same item in that pose, and the line at the bottom
+    shows `hints` (its own controls, both languages) + "E: put down". ALWAYS give hints when the item replaces controls.
+  Hands every frame for anything else (reins, a rope, a ladder, a wall): OML.player.hands((P, dt) => { ... }) with P.grip(hand, worldPoint,
+    { thumb, palm, pose, elbow }) (world directions), P.reach(hand, point, { pose, palm }) (stretch toward), P.fingers(hand, pose),
+    P.view(x, y, z) / P.viewDir(x, y, z) (view → world), P.head { pos, quat }. hand = 'right' | 'left'. The arm reaches 0.55 m.
+
+== A2. SITTING AND "PRESS E" [OML] =============================================================================================
+
+OML.player.seat(spec) → handle: get on ANY object at ANY point (your vehicle, a chair, a roof, a horse). Look at the object: the bottom
+  line shows E + prompt; E: the body sits (hip, feet, knees, hands), the view turns with the object (the mouse still looks around, up to
+  `look` rad from its front), E again: off to a free spot. Every point in the object's frame (y up, -z forward).
+  spec = { object, hip: [x, y, z], yaw (facing, in the object frame), feet: { left, right } (ankles), knees: { left, right }, hands: {
+    right: { at, thumb, palm, pose, on }, left: {...} } | null (on the lap), lean (rad forward), prompt: { es, en }, hints: [{ key, es, en }]
+    (controls while seated; the game adds "E: get off"), reach (m, 2.4), exit: [x, z] (where to get off), look (2.2), obstacle (radius:
+    the player bumps into it), canExit(), onEnter(), onExit() }
+  Handle: .seated · .controls → { throttle -1..1 (W/S), steer -1..1 (A/D, + = right), brake (Space) } while seated, else null · .enter()
+    · .exit() · .enabled · .remove().
+OML.player.interact({ object, prompt: { es, en }, onPress(), reach, obstacle, when() }) → { enabled, setPrompt(es, en), remove() }:
+  "look at it and press E" (a neighbor to talk to, a button, a door). The aim is the object's real meshes.
+OML.player.hook({ body(dt, S), feet(dt, H), hands(dt, H) }) → off: the raw standing hook (B4), protected and removed with the mod.
+
+== A3. VEHICLES AND THE MOWER [OML] ============================================================================================
+
+YOUR OWN VEHICLE: OML.vehicles.add(spec) → v. spec = { model (THREE.Object3D: front -z, origin on the ground under the rear axle), at:
+  { x, z, yaw } (default 3.5 m in front of the player, in a free spot), wheelbase (m), radius (collision circle), maxSpeed (m/s), reverse,
+  accel, brake, turn (max steering angle, rad), drag, wheels: [{ object (or its name), radius, steer: true for the front pivots, spin:
+  false for a pivot that only steers }], steeringWheel (object or name; turns on its z axis by steer × steerTurns), engine (a looping
+  sound id: its pitch follows the speed), bump (sound id when hitting something), seat: { hip, feet, knees, hands, prompt, hints, exit }
+  (like OML.player.seat; hands with on: the steering wheel turn with it), flatten (true: tall grass flattened under it), ground (true:
+  pitch and roll from the ground), onUpdate(v, dt) }. A bicycle model, the game's walls, trees, houses and fences.
+  v = { root, seat, x, z, yaw, speed, steer, driving, driver, place(x, z, yaw), state(), remove() }. A wheelie or a lean: rotate a child
+  group of your model in onUpdate (v.root follows the ground). Friends see it move (the driver sends the pose). Speeds: mower 2.7 m/s,
+  golf cart 6.7, the kart recipe 9.
+THE GOLF CARTS: OML.vehicles.golfCarts() → handles (golf course only; [] elsewhere): index, body (add your meshes as children), root, x,
+  z, yaw, speed, steer, driver, mySeat (k or null), keyOn, setSeat(k, { at, foot, yaw, back, pedals: false, wheel: false }) (k: 0 driver,
+  1 front passenger, 2 and 3 the rear bench; the game's sit animation, camera and friends follow the new seat), key(on) (the player
+  turns the key by clicking it), battery() (installs the 48 V battery: carts without one do not move), place(x, z, yaw).
+  OML.vehicles.tune('golfcart', { maxSpeed (m/s; 6.7), reverse, power (× the game's) }) · tune('mower', { ...as mower.set }) → live,
+  back by itself; call again to change (a turbo); null in a field = the game's value.
+  OML.vehicles.attach('golfcart' | 'mower', (body, info) => THREE.Object3D) → off: your part on each one (also friends' mowers).
+  OML.vehicles.seated() → { kind: 'mower' | 'golfcart' | 'mod', index, seat } | null.
+THE MOWER (the player's riding mower, LUCHADOR or Zero Turn): OML.mower.set({ maxSpeed (2.72), reverse (1.2), accel (1.6), brake (4),
+  steer (0.7 rad), cutWidth (1.10: really cuts that wide), deckWidth (1.07), lift (m: the whole mower higher, 0..3), suspension (×:
+  2 = softer and bouncier), gravity (m/s² of its jumps, 9.8), bounce (0..0.9: bounces when it lands), wheels (false = hide the game's
+  wheels: put yours with attach) }) → everything back by itself when the mod is off. OML.mower.jump(speed = 4.5) → true if it took
+  off (4.5 m/s up = about 1 m high; the old man stays seated, the camera and friends follow; no cutting in the air). OML.mower.air ·
+  .height · .speed · .state { x, z, yaw, speed, engine, blades, air, lights } · .get() (ONLY the numbers of set) · OML.mower.body (the
+  body object: add meshes and lights to it; also friends' mowers with vehicles.attach) · OML.mower.deck (the visible deck).
+  MONSTER TRUCK: OML.mower.set({ lift: 0.45, suspension: 2, bounce: 0.3, wheels: false }); attach 4 big wheels (radius 0.75) with their
+  centers at y = 0.75 - 0.45 in the body frame (corners about x ±0.62, z -0.62 and 0.5), spin them by OML.mower.speed / radius;
+  OML.input.onKey('KeyK', () => OML.mower.jump(6)).
+
+== A4. SKY, TIME, WEATHER [OML] =================================================================================================
+
+OML.sky.set({ hour: 0..24, sunElevation, sunAzimuth (degrees), sunColor (0xffaa66), sunIntensity (× the game's), ambient (×), exposure (×),
+  sky: 'game' | 'night' | 'overcast' | 'storm', skyTop, skyLow (colors of your dome), stars, moon (true/false), fog: { density (×),
+  color }, rain: 0..1, rainSound (true), lightning (true) }). hour moves the sun like a day (6 to 18; noon high; at night the moon, a
+  starry dome, dark fog). It adds to the last call (null in a field removes it). OML.sky.reset() = the game's sky again (also when the
+  mod turns off) · OML.sky.flash() = a lightning flash and thunder now · OML.sky.get(). One mod owns the sky at a time (the last one).
+  It stays until you change it (the game's sun does not come back). Brighter mower lights at night: a THREE.SpotLight attached to the
+  mower body (OML.vehicles.attach), on while OML.mower.state.lights.
+
+== A5. WORLD AND PAINT [OML] ====================================================================================================
+
+OML.world.paint(x, z, { radius: 0.5 (m, up to 3), color: 0xff3366 (or '#ff3366'), strength: 1 (0..1), erase: false }) → paints a round
+  stain on the GROUND and the GRASS there (the grass blades take the color; cutting them takes paint with the clippings), like the
+  game's spray cans: it stays with the saved game (the spray remover cleans it) and friends see it. A paintball: when the ball reaches
+  the ground, OML.world.paint(x, z, { radius: 0.35, color }) plus a few smaller ones around it for splashes. Walls are not painted.
+OML.world.collide(x, z, r) → { x, z, hit }: a circle pushed out of walls, trees, houses and fences (move NPCs, carts, balls with it) ·
+  OML.world.flattenGrass(x, z, r, { dirX, dirZ, amount }) (tall grass flattened like under a wheel; not cut) · OML.world.cutGrass(x, z,
+  { width, length, yaw, height }) → m² cut (counts for the job, reaches friends: a robot mower) · OML.world.camera (vector.project(it):
+  x, y in -1..1 on screen, z < 1 = in front) · OML.onUnload(fn) · OML.player.look(dPitch, dYaw).
+
+== A6. THE OLD MAN'S WHOLE BODY: JUMP, FLY, FLIP, DANCE [OML] ===================================================================
+
+OML.player.body (on foot). The body really leaves the ground: hip, legs, arms, the first-person camera and what friends see all follow;
+he lands upright by himself (a small knee bend). Turn the old man with it, never only the camera.
+  .launch(vx, vy, vz) → true: he takes off with that velocity (m/s, world; vy up). In the air: gravity, walls and fences, W A S D still
+    steers a little. .push(dx, dy, dz) adds velocity (a jetpack: every frame, push(0, 20 * dt, 0) while K is held; up starts a flight).
+  .set({ gravity: 9.8 (0 = floats), drag: 0..5 (air brake), spin: [pitch, yaw, roll] rad/s (a flip: pitch -2π per second turns him
+    backward), rot: [pitch, yaw, roll] (set the turn), velocity: [x, y, z], height (m above the ground: start in the air from there,
+    the top of your trampoline or platform), camera: 'body' (default: the view turns with him) | 'eyes' | 'outside' (seen from behind,
+    the mouse turns it) }).
+  .air · .height · .velocity { x, y, z } · .rot · .land() (put him on the ground now) · .onLand(({ speed }) => ...).
+  Landing on something of yours (a trampoline bed, a roof): in onUpdate, when .air and .velocity.y < 0 and .height <= its top, call
+  launch again (bounce) or land(). Spin stops with set({ spin: [0, 0, 0], rot: [0, 0, 0] }) (a full turn is the same as 0).
+  .play(keys, { loop, camera: 'outside' (default) | 'eyes' | 'body', move: false }) → Promise: THE WHOLE BODY BY KEYFRAMES (dances, floor
+    spins, cartwheels, a bow). keys = [{ t (s), hip: [x, y, z], rot: [pitch, yaw, roll], feet: { left, right }, knees: { left, right },
+    hands: { left, right }, fingers: { left, right } (a pose name), lean (torso forward, rad) }, ...] in order; a key that leaves
+    something out keeps the previous value; smooth in between. Points are in the FLOOR frame where the dance started: meters, y up from
+    the floor, -z = where he was facing, x right. Standing: hip [0, 0.975, 0], feet [∓0.11, 0.09, 0], knees [∓0.12, 0.53, -0.1], hands
+    [∓0.26, 0.86, 0.02] (left first). The legs and arms bend by themselves to reach. While playing he does not walk (move: true = he
+    can). .stop(), .playing. Example, a floor spin (breakdance): hands on the floor in front, hip low, legs out, turning:
+    const keys = []; for (let i = 0; i <= 16; i++) { const a = i / 16 * Math.PI * 4; keys.push({ t: i * 0.15, hip: [0, 0.42, 0.1],
+      rot: [0.5, a, 0], lean: 0.4, hands: { left: [-0.3, 0.05, -0.45], right: [0.3, 0.05, -0.45] },
+      feet: { left: [-0.7 * Math.cos(a), 0.15, 0.6 * Math.sin(a)], right: [0.7 * Math.cos(a), 0.35, -0.6 * Math.sin(a)] } }); }
+    OML.input.onKey('KeyO', () => { if (OML.player.onFoot()) OML.player.body.play(keys); });
+
+== A7. ALL THE PLAYERS [OML] ====================================================================================================
+
+OML.players() → [{ id, name, me, host, pos (THREE.Vector3 at the feet), head (eyes), yaw, onFoot, onMower }] every player in the game,
+  me included (alone: only me, id 'me'). Read it every frame: positions come from what the game already sends. Use it for games between
+  players (who touches whom, who is closest, an arrow over someone's head); send only events with OML.net (recipe k).
+
+== A8. CHIQUITO'S OWN VEHICLE [OML] =============================================================================================
+
+OML.chiquito.vehicle(spec) (only in SETUP): Chiquito comes in YOUR vehicle instead of the pickup and still does everything (phone, flyer,
+  buying the bags, selling, where he parks in each yard). spec = { model: (THREE) => Object3D (meters, y = 0 on the ground, forward
+  -z), chiquito: 'seated' (default) | 'standing' | 'hidden', seat: { x, y, z } (his hip), window: { x, y0, y1, z0, z1 } (where he
+  pays), bed: { x0, x1, z0, z1, floor, top } (where the bags fall; OML.chiquito.parts.crate(bed) is a crate that size), arrive and leave:
+  { speed } (his usual road at that speed) or { seconds, pose(t, out, ctx) } (you set out.x, out.z, out.yaw and, for the air, out.y,
+  out.pitch, out.roll at second t; arrive must end at ctx.park = { x, z, yaw }, leave starts there; ctx.route(d) = the point d meters
+  along his usual road, ctx.length, ctx.heightAt(x, z)), update(dt, { phase: 'arrive' | 'parked' | 'leaving' | 'gone', root, model }) }.
+  Recipe i is a helicopter. In maps where he comes by water the vehicle is not used.
+Other Chiquito tools: OML.chiquito.getOut() → him on foot (goTo, gesture, say, fall), getIn(), say(es, en), phase(), hit(origin, dir).
+
+== A9. MESSAGES FROM AN APP ON THE SAME PC [OML] ===================================================================================
+
+OML.local.onMessage((msg) => ...) → off. An app on the player's computer (a livestream tool) sends short texts; msg = { text (up to
+  2048 bytes), data (text read as JSON, or null), at } frozen. They also arrive in the pause and menus (earlier ones wait and arrive at
+  onReady time). ONLY receiving: no answer, no sending out. Off unless the PLAYER turns it on (Mods > Apps on this PC; a mod cannot):
+  OML.local.enabled, else show a hint. The app sends a POST with the text or JSON to the address the player copies there. Outside
+  data: check every field (type, length, range); text only through OML.ui (never innerHTML). Agree the JSON with the app, for example
+  { type: 'gift', user, gift, count }. Recipe l.
+
+== B1. HOW A MOD REACHES THE GAME [INT] ========================================================================================
+
+- The mod runs inside the game page, in the "code mods world". [INT] `OML.GAME` (= window.GAME, valid from OML.onReady on) and game
+  modules with a DYNAMIC import inside an async setup: `const { MOWER } = await import('/src/config.js');` (the SAME module instance the
+  game uses). A static `import` line is refused (only THREE, as OML.THREE). The setup may be async (the game waits 15 s).
+- Exported objects can be changed in place (their fields); to change behavior use OML.patch(obj, 'method', (orig) => function (...a) {
+  ... return orig.apply(this, a); }) [OML] on the OBJECT that holds the function (if yours throws, the original runs; removed with the
+  mod). Raw hooks you register in game systems yourself are NOT protected: keep them tiny and remove them in OML.onUnload.
+- A level change reloads the page: the mod starts again from setup. OML.save keeps data with the game slot.
+- GAME keys [INT] (null when that level or system does not exist): THREE, scene, renderer, camera, game (state), input, physics (mower
+  physics), mower (mower model), player (the old man), walker (on-foot logic), world (sky, sun light), layout, cutmap, grass, buyer
+  (Chiquito), money, sixpack (things held), emotes, outfit, audio, ui, post, golfCarts, sprays, net (multiplayer), mods
+  (GAME.mods.list(): your mod's errors and ms per frame), debug (test helpers, B9).
+- `GAME.game` [INT]: state 'title'|'play'|'paused'|'timelapse' · stance 'seated'|'dismount'|'foot'|'mount' · time (s, game clock).
+  `GAME.input.controls` [INT] this frame: throttle, steer, handbrake, interactPressed (E), use / usePressed (left click), alt / altPressed.
+
+== B2. THE FRAME: WHAT RUNS WHEN (who overwrites whom) ============================================================================
+
+Once per frame (dt capped at 0.05 s): input → the mower physics, the cut and the bag → the mower model → on foot: walker (walking, E)
+and golf carts → the old man (seated on the mower, or on foot: body hooks, steps, feet hooks, head and FIRST-PERSON CAMERA, hand hooks,
+arms IK; OML.player.hold / hands / seat / body run in these hooks) → cameras that override (V chase camera, dances, golf cart) →
+minigames and held items (Chiquito, sprays, the shop item in the hand) → grass, sun, sky → audio, HUD → game events (OML.on), then
+OML.onUpdate of every mod (vehicles.add moves here) → multiplayer send → render.
+Consequences: onUpdate is the LAST word before render (positions, camera, colors, visibility set there show this frame). Hands, feet and
+hip on foot go in the hooks (A1, A2, A6): changing bones in onUpdate is too late for the IK and the network pose. Values the game sets
+every frame must be set again every frame.
+
+== B3. UNITS AND AXES ==========================================================================================================
+
+Meters, seconds, radians. World: y up. A yaw angle means forward = (-sin yaw, 0, -cos yaw) and right = (cos yaw, 0, -sin yaw);
+THREE rotation.y = yaw. Vehicles, the old man and held things face -z in their own frame. Old man 1.76 m (eyes ~1.62 standing,
+hip 0.975 standing), Chiquito 1.5 m, the mower 1.1 m high, a golf cart roof 1.93 m. Ground height: OML.world.heightAt(x, z);
+where feet stand (bridges, decks): GAME.layout.feetHeight(x, z) [INT].
+
+== B4. THE OLD MAN INSIDE [INT] =================================================================================================
+
+- GAME.player.rig (src/player/rig.js): root, spine, neck, head, arms { L, R } (arm.solve, handQuat, wristFromGrip, shoulderRest,
+  setFingers, handBone), POSES (relax, open, pinch, grip, gripD, gripFat, can, ball, knob...). GAME.player.standing (src/player/
+  standing.js): the body on foot. .S { pel (hip, world), yaw, pitch, roll, spineLean } · .feet { L, R: pos, yaw, planted, knee, kneeK }
+  · .head { posW, quatW } · addHook / removeHook (OML.player.hook is the protected form: body() → { lean, crouch, drop, free, look },
+  feet(dt, H) writes H.S.pel and H.feet (knee is a THREE.Vector3, kneeK = 1), hands(dt, H) writes H.hands.L/R { wrist, quat, pole,
+  fing }). OML.player.body (A6) already does free flights and keyframes: prefer it.
+- GAME.walker (src/player/walker.js): .state { x, z, yaw, pitch, carry, prompt, crouch } · addExtension / removeExtension (what seat and
+  interact use). GAME.debug.dismount() / mount() / footAt(x, z, yaw). Events foot:dismount / foot:mount.
+- EMOTES: GAME.emotes.play('saludar'|'senalar'|'rumba'|'salsa'|'hiphop'|'flair'|'snake'|'paseo') → Promise, .stop(), .playing.
+  OUTFIT: GAME.outfit.set(slot, id), slots gorro, lentes, bigote, musculosa, calzado (ids in src/player/outfit.js ITEMS).
+
+== B5. VEHICLES INSIDE [INT] ====================================================================================================
+
+- THE MOWER: GAME.physics.state: x, z, y, yaw, pitch, roll, speed, steer, engine 'off'|'cranking'|'running', bladesOn, cutHeight, fuel,
+  lightsOn, air. Write only with methods: setPose(x, z, yaw), toggleEngine(), toggleBlades(), toggleLights(), setDeck(i), addFuel(f),
+  setTurbo({ boost, lock, vmax, accel, fuel }) (every frame). MOWER (src/config.js) is read live. GAME.mower.parts: body, deck,
+  steeringWheel, seat, wheels { fl, fr, rl, rr }, chuteOutlet, lamps, exhaust, bag.
+- GOLF CARTS: GAME.golfCarts.carts[i] (x, z, yaw, u = speed, key, batt, seats, m: root, body, steerWheel, SEATS, ANCHORS) · .debug
+  (DRIVE, TUNE, seat(), anim(), sitAnim(i, k), standBy(i, k), batt(i), place(i, x, z, yaw)).
+- OTHERS: GAME.boat, GAME.lancha, GAME.wagons, GAME.towMowers[i], GAME.rc, GAME.drone. Each has .debug.
+
+== B6. MOWING, CHIQUITO, LEVELS [INT] ===========================================================================================
+
+- GAME.cutmap (src/grass/cutmap.js): cutSwept (OML.world.cutGrass uses it), stats() → { cutFraction (0..1, what the HUD shows) },
+  isUncut(x, z), grassHeightAt(x, z), trample. GRASS.longHeight 0.33 m. Job done = cutFraction ≥ 1 → event job:done.
+- GAME.buyer (Chiquito): .state.ph, .debug.call() (phone him now), .loose (things bought: give(kindId), list(), registry). The catalog:
+  `(await import('/src/minigames/buyer/catalog.js')).GOODS` (your items have modItem = your id). GAME.money.amount, GAME.money.add(n, why).
+  Events buyer:call, buyer:park, buyer:talk, buyer:paid {amount}, buyer:buy {id}.
+- Levels: 'tutorial', 'main' (Elvira's yard), 'golf' (golf course, carts), 'lago' (the island, boats), 'custom' (a player map).
+  `const { LEVEL } = await import('/src/levels.js')` → LEVEL.id. GAME.layout (src/world/layout.js): heightAt, feetHeight, resolveCircle
+  (OML.world.collide), OBSTACLES, YARD (bounds), SPAWN. Load order: mods' setup → Chiquito and the shop → OML.onReady → saved game
+  restored (OML.save.onLoad) → frames. Build models in setup, add them in onReady.
+
+== B7. CAMERA, LIGHT, SOUND, INTERFACE, SAVING [INT] =============================================================================
+
+- GAME.camera: PerspectiveCamera (baseFov 72). To move it yourself, set it in onUpdate every frame (OML.player.body camera 'outside'
+  already does a camera from behind). The sun: src/world/sun.js SUN (OML.sky drives it); GAME.world.hemi; GAME.renderer.toneMappingExposure.
+- Sound: OML.sound [OML]. RULE: the radio plays only the game's songs: a mod never adds songs or music to the radio.
+- Interface: OML.ui [OML] (toast, hint, panel; text with textContent). The mouse is pointer-locked while playing: clickable HTML needs
+  the pause. Saving: OML.save.onSave / onLoad (with the game slot, 256 KB), OML.store (this computer). Never write the game's own keys.
+
+== B8. MULTIPLAYER (CO-OP) =====================================================================================================
+
+Everyone in a game has the same code mods (the game checks it); each computer runs its own copy of every mod, so anything the mod does
+the same way everywhere already matches (a spoiler on each cart, faster carts, OML.mower.set, the sky on a key everyone presses).
+Sent BY THE GAME by itself: each player's mower pose (with OML.mower lift and jumps), the old man's body on foot (hip, feet, both hands
+and fingers: A1, A2 and A6 flights, flips and dances included), every cut, golf carts, things thrown, held or bought, Chiquito and the
+money. Sent BY OML by itself through your mod's messages: OML.player.hold with your own object, OML.vehicles.add and OML.world.paint.
+NOT sent: objects you add, NPCs, the sky, part animations. Use OML.net [OML]: OML.net.send(data, { to: id | '*', reliable }),
+OML.net.on((data, from) => ...), OML.net.isHost; OML.players() for positions (A7). JSON, 8 KB, 20 messages per second for the whole mod.
+- Events, not frames: send "spawned X at p with seed s" once; every computer animates it from the same start (recipe h).
+- Something that moves on its own (an NPC): the host moves it and sends its pose ~5 times per second; the others smooth toward it.
+- One owner decides shared things (who has the tag, scores): the host (OML.net.isHost) answers requests (recipe k).
+- Check every received field (type, range, length); never put received text in innerHTML.
+
+== B9. PERFORMANCE AND TESTING ================================================================================================
+
+The game runs 60 to 165 fps; your onUpdate should stay well under 1 ms. Build geometries and materials once and reuse; no new objects
+every frame; cap counts (a few dozen); many copies = THREE.InstancedMesh; castShadow only on medium/large meshes; OML.world.raycast
+walks the whole scene: a few per frame at most. GAME.debug [INT]: footAt(x, z, yaw), setPose(x, z, yaw), hold({ throttle, steer, use })
+/ hold(null), press('interact'|'use'|'alt'), freeCam(...), money(n).
+
+== C. RECIPES (whole mods tested in the game) ===================================================================================
+
+Each recipe is a whole working .omlmod. Copy the patterns, not the ids. "atlas." ids are test names: a new mod uses the player's own.
+
+<<<RECIPE a-carrito-techo>>>
+RECIPE a. Golf cart with a spoiler, turbo and the driver sitting on the roof (golf course).
+Teaches: OML.vehicles.golfCarts (setSeat on the roof, battery), tune (a turbo on K), attach (a spoiler on every cart), both hands on
+reins with OML.player.hands, a looping sound that follows a vehicle.
+File: atlas.roof-cart.omlmod
+
+// ==OML-MOD==
+// id: atlas.roof-cart
+// version: 1.1.0
+// name: Roof rider golf cart
+// name-es: Carrito de golf con alerón, turbo y techo
+// author: Atlas
+// description: Golf carts get a spoiler and are much faster (hold K for turbo). The driver rides on the roof holding the reins.
+// description-es: Los carritos de golf tienen alerón y van mucho más rápido (mantén K: turbo). El que maneja va sentado en el techo con las riendas.
+// usage: On the golf course: get in a cart's driver seat (E) and you sit on the roof. W/S/A/D drive, hold K for turbo.
+// usage-es: En el campo de golf: súbete al asiento del conductor de un carrito (E) y quedas sentado en el techo. W/S/A/D maneja, mantén K para el turbo.
+// ==/OML-MOD==
+export default function (OML) {
+  const { THREE } = OML;
+  const M = (color, r = 0.5, m = 0) => new THREE.MeshStandardMaterial({ color, roughness: r, metalness: m });
+  const RED = M(0xd8261c, 0.35, 0.2), BLACK = M(0x1b1b1d, 0.6), CHROME = M(0xcfd3d6, 0.25, 0.9), ROPE = M(0xc8a24a, 0.9);
+  const FLAME = new THREE.MeshBasicMaterial({ color: 0xff9a2a, transparent: true, opacity: 0.85, depthWrite: false, blending: THREE.AdditiveBlending });
+  const part = (geo, mat, x, y, z, p) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = true; p.add(m); return m; };
+  // the kit in the CART BODY frame (meters, y up, -z forward; roof top ~1.93 m, its back edge z 0.89, rear bumper z 1.08)
+  function makeKit() {
+    const g = new THREE.Group(); g.name = 'roofCartKit';
+    const wing = new THREE.Group(); wing.position.set(0, 2.22, 0.8); wing.rotation.x = -0.2; g.add(wing);
+    part(new THREE.BoxGeometry(1.36, 0.035, 0.34), RED, 0, 0, 0, wing);
+    for (const s of [-1, 1]) {
+      part(new THREE.BoxGeometry(0.03, 0.22, 0.42), RED, s * 0.69, 0.04, 0, wing);
+      part(new THREE.BoxGeometry(0.05, 0.3, 0.07), BLACK, s * 0.42, 2.07, 0.8, g);
+      part(new THREE.CylinderGeometry(0.05, 0.06, 0.3, 14), CHROME, s * 0.36, 0.42, 1.12, g).rotation.x = Math.PI / 2;
+      const fl = part(new THREE.ConeGeometry(0.075, 0.55, 12), FLAME, s * 0.36, 0.42, 1.55, g); fl.rotation.x = Math.PI / 2; fl.castShadow = false;
+      fl.name = 'flame'; fl.visible = false;
+    }
+    return g;
+  }
+  let ph = 0; const noise = () => Math.random() * 2 - 1;
+  OML.sound.synth('jet', 2, (t) => { ph += (90 + 8 * Math.sin(t * 13)) / 44100; return (0.45 * noise() + 0.35 * Math.sin(2 * Math.PI * ph)) * 0.6; });
+  OML.sound.synth('pssh', 0.5, (t, p) => noise() * (1 - p) ** 2 * 0.7);
+  const NORMAL = { maxSpeed: 10.5, power: 2.4 }, TURBO = { maxSpeed: 17, power: 4.8 };
+
+  OML.onReady(() => {
+    const carts = OML.vehicles.golfCarts();
+    if (!carts.length) return; // golf carts only exist on the golf course
+    // the spoiler and exhausts on every cart (children of the cart body: they move and shake with it; removed with the mod)
+    const kits = new Map();
+    OML.vehicles.attach('golfcart', (body, info) => { const k = makeKit(); kits.set(info.index, k); return k; });
+    for (const c of carts) {
+      // seat 0 (the driver) on the roof: the game's own sit/stand animation, first-person camera and friends' view use it. pedals: false =
+      // the feet go to `foot`; wheel: false = no hands on the steering wheel (ours are on the reins)
+      c.setSeat(0, { at: [0, 1.95, -0.82], foot: [0, 1.93, -1.3], back: 0.06, pedals: false, wheel: false });
+      c.battery(); // (the carts need a 48 V battery from Chiquito to move: this mod brings one)
+    }
+    OML.vehicles.tune('golfcart', NORMAL);
+    const onRoof = () => { const s = OML.vehicles.seated(); return s && s.kind === 'golfcart' && s.seat === 0 ? carts.find((c) => c.index === s.index) : null; };
+    // BOTH HANDS ON THE REINS: each fist closes around its rein (thumb toward the hood), steering pulls one rein back
+    const fist = { right: new THREE.Vector3(), left: new THREE.Vector3() }, hood = { right: new THREE.Vector3(), left: new THREE.Vector3() };
+    const v1 = new THREE.Vector3(), v2 = new THREE.Vector3();
+    OML.player.hands((P) => {
+      const c = onRoof(); if (!c) return;
+      c.body.updateMatrixWorld(true);
+      for (const side of ['right', 'left']) {
+        const sd = side === 'right' ? 1 : -1, pull = c.steer * 0.12 * sd;
+        c.body.localToWorld(fist[side].set(0.17 * sd, 2.36, -1.16 + pull));
+        c.body.localToWorld(hood[side].set(0.28 * sd, 0.92, -1.92));
+        P.grip(side, fist[side], { thumb: v1.subVectors(hood[side], fist[side]), palm: v2.set(-sd, 0, 0).transformDirection(c.body.matrixWorld), pose: 'grip' });
+      }
+    });
+    const ropes = {};
+    const UP = new THREE.Vector3(0, 1, 0);
+    for (const side of ['right', 'left']) { ropes[side] = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.009, 1, 6), ROPE); ropes[side].visible = false; OML.world.add(ropes[side]); }
+    let jet = null, wasBoost = false;
+    OML.onUpdate(() => {
+      const c = onRoof();
+      if (c && !c.keyOn) c.key(true); // up there the key is out of reach: on when sitting down
+      const boost = !!c && OML.input.isDown('KeyK');
+      if (boost !== wasBoost) {
+        OML.vehicles.tune('golfcart', boost ? TURBO : NORMAL);
+        if (boost) { OML.sound.play('pssh', { at: c.body.getWorldPosition(v1) }); OML.ui.hint('¡TURBO!', 'TURBO!', 1); }
+      }
+      for (const [i, k] of kits) k.traverse((o) => { if (o.name === 'flame') { o.visible = boost && c && c.index === i; o.scale.set(1, 0.7 + Math.random() * 0.6, 1); } });
+      if (boost) { const at = c.body.getWorldPosition(v1); if (!jet) jet = OML.sound.play('jet', { at, loop: true, volume: 0.9 }); else jet.set({ at, pitch: 0.8 + Math.min(1.2, Math.abs(c.speed) / 14) }); }
+      else if (jet) { jet.stop(); jet = null; }
+      wasBoost = boost;
+      // the reins: a thin cylinder from each fist to the hood
+      for (const side of ['right', 'left']) {
+        const r = ropes[side]; r.visible = !!c; if (!c) continue;
+        r.position.addVectors(fist[side], hood[side]).multiplyScalar(0.5);
+        v2.subVectors(hood[side], fist[side]); r.scale.set(1, v2.length(), 1);
+        r.quaternion.setFromUnitVectors(UP, v2.normalize());
+      }
+    });
+    OML.ui.toast('Carritos con alerón: el que maneja va en el techo. Mantén K = turbo', 'Spoiler carts: the driver rides on the roof. Hold K = turbo');
+  });
+}
+// ==END-OML-MOD==
+<<<END RECIPE>>>
+
+<<<RECIPE b-escopeta>>>
+RECIPE b. A cork shotgun sold by Chiquito, held with BOTH hands (fist on the pistol grip, the other hand on the pump), shooting
+with recoil and a pump animation.
+Teaches: OML.shop.add with hold (two-hand grip: at, thumb, palm, pose), hints, onPrimary and onKey, OML.shop.hold(id).play (recoil,
+pump, reload keyframes), toWorld for the muzzle, projectiles with gravity and bounces, OML.chiquito.hit.
+File: atlas.cork-shotgun.omlmod
+
+// ==OML-MOD==
+// id: atlas.cork-shotgun
+// version: 1.1.0
+// name: Cork shotgun
+// name-es: Escopeta de corchos
+// author: Atlas
+// description: Chiquito sells a cork shotgun. Held with both hands; left or right click shoots corks, with recoil and pump.
+// description-es: Chiquito vende una escopeta de corchos. Se agarra con las dos manos; clic izquierdo o derecho dispara corchos, con retroceso y corredera.
+// usage: Buy it from Chiquito (flyer, MODS tab, $450). In the hands: left or right click shoots 5 corks, R reloads, E puts it down.
+// usage-es: Cómprala a Chiquito (folleto, ficha MODS, $450). En las manos: clic izquierdo o derecho dispara 5 corchos, R recarga, E la deja.
+// ==/OML-MOD==
+export default function (OML) {
+  const { THREE } = OML;
+  const M = (color, r = 0.5, m = 0) => new THREE.MeshStandardMaterial({ color, roughness: r, metalness: m });
+  const WOOD = M(0x8a4f24, 0.55), STEEL = M(0x2f3236, 0.35, 0.8), DARK = M(0x151515, 0.6), CORK = M(0xc9a26b, 0.9);
+  const FLASH = new THREE.MeshBasicMaterial({ color: 0xffd27a, transparent: true, opacity: 0.9, depthWrite: false, blending: THREE.AdditiveBlending });
+  const part = (geo, mat, x, y, z, p, rx = 0) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.rotation.x = rx; m.castShadow = true; p.add(m); return m; };
+  const tube = (r, len) => new THREE.CylinderGeometry(r, r, len, 16).rotateX(Math.PI / 2); // along z
+  // GUN FRAME: the pistol grip at the origin, front = -z, up = +y. Measures ~0.9 m.
+  const GRIP = [0, -0.035, 0.02], FORE_Z = -0.3, MUZZLE = [0, 0.085, -0.62];
+  function makeGun() {
+    const g = new THREE.Group();
+    part(new THREE.BoxGeometry(0.05, 0.08, 0.24), STEEL, 0, 0.06, -0.07, g);           // receiver
+    part(tube(0.017, 0.5), STEEL, 0, 0.085, -0.37, g);                                   // barrel
+    part(tube(0.013, 0.4), STEEL, 0, 0.05, -0.33, g);                                    // magazine tube
+    part(tube(0.026, 0.17), WOOD, 0, 0.05, FORE_Z, g).name = 'fore';                     // pump (forend): animated with parts
+    part(new THREE.BoxGeometry(0.036, 0.12, 0.05), WOOD, GRIP[0], GRIP[1], GRIP[2], g, -0.35); // pistol grip
+    part(new THREE.BoxGeometry(0.046, 0.1, 0.26), WOOD, 0, 0.04, 0.17, g, 0.08);        // stock
+    part(new THREE.BoxGeometry(0.05, 0.12, 0.025), DARK, 0, 0.035, 0.305, g, 0.08);      // butt pad
+    part(new THREE.TorusGeometry(0.022, 0.004, 6, 14), STEEL, 0, 0.0, -0.045, g).rotation.y = Math.PI / 2; // trigger guard
+    part(new THREE.SphereGeometry(0.006, 8, 6), M(0xd8c060, 0.3, 0.6), 0, 0.105, -0.6, g); // bead sight
+    const fl = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.16, 10).rotateX(-Math.PI / 2), FLASH);
+    fl.position.set(MUZZLE[0], MUZZLE[1], MUZZLE[2] - 0.08); fl.name = 'flash'; fl.visible = false; g.add(fl);
+    return g;
+  }
+  const noise = () => Math.random() * 2 - 1;
+  let lp = 0;
+  OML.sound.synth('bang', 0.7, (t, p) => { lp += (noise() - lp) * (0.25 + 0.6 * (1 - p)); return (lp * 1.6 + Math.sin(2 * Math.PI * 55 * t) * 0.7) * Math.exp(-t * 9) * 0.9; });
+  OML.sound.synth('pump', 0.42, (t) => { const k = (a) => (t > a && t < a + 0.03 ? noise() * Math.exp(-(t - a) * 120) : 0); return (k(0.02) * 0.8 + k(0.22) * 1.0) * 0.9; });
+  OML.sound.synth('pok', 0.12, (t, p) => Math.sin(2 * Math.PI * (500 - 300 * p) * t) * (1 - p) ** 2 * 0.6);
+  // the shop item, held by the old man with BOTH hands: the right fist on the pistol grip (index on the trigger), the left hand cupping the
+  // pump from below. Points and directions in the GUN FRAME. thumb = where the thumb and index finger point along the handle; palm = where
+  // the palm faces (from the hand toward the handle). view = where the gun sits in front of the eyes (x right, y up, -z forward).
+  OML.shop.add({
+    id: 'shotgun', name: { en: 'Cork shotgun', es: 'Escopeta de corchos' }, sub: { en: 'Click: shoot corks', es: 'Clic: dispara corchos' },
+    price: 450, model: makeGun, behavior: 'toss',
+    // its OWN controls for the line at the bottom (the game adds "E: put down"); without hints it would show the game's, like "throw"
+    hints: [{ key: 'LMB', es: 'Disparar', en: 'Shoot' }, { key: 'KeyR', es: 'Recargar', en: 'Reload' }],
+    hold: {
+      view: { pos: [0.14, -0.27, -0.13], rot: [0, 0, 0] },
+      right: { at: GRIP, thumb: [0, 0.94, -0.34], palm: [-1, 0, 0], pose: 'pistol' },
+      left: { at: [0, 0.045, FORE_Z], thumb: [0, 0, -1], palm: [0.35, 0.94, 0], pose: 'grip' },
+    },
+    onPrimary: () => shoot(), onUse: () => shoot(), onKey: { KeyR: () => reload() },
+  });
+
+  const corks = [], CORK_GEO = new THREE.CylinderGeometry(0.012, 0.009, 0.025, 10), v1 = new THREE.Vector3(), v2 = new THREE.Vector3();
+  let cool = 0, flashT = 0;
+  function shoot() {
+    const H = OML.shop.hold('shotgun');
+    if (!H || !H.active || cool > 0) return;
+    cool = 0.75;
+    H.toWorld(MUZZLE, v1); H.dirToWorld([0, 0, -1], v2);
+    OML.sound.play('bang', { at: v1, pitch: 0.95 + Math.random() * 0.1 });
+    // recoil (the gun kicks back and up, then settles) and the pump: the forend slides back and forward and the left hand goes with it
+    const back = [0, 0.045, FORE_Z + 0.09];
+    H.play([{ t: 0 }, { t: 0.04, view: { pos: [0.14, -0.25, -0.05], rot: [0.22, 0, 0] } }, { t: 0.25 },
+      { t: 0.4, parts: { fore: { pos: back } }, left: { at: back } }, { t: 0.55 }]);
+    const fl = H.object && H.object.getObjectByName('flash'); if (fl) { fl.visible = true; flashT = 0.06; }
+    OML.player.look(0.04);
+    // the aim: from the camera; Chiquito says something if hit (start 0.9 m ahead so the ray does not hit our own hands)
+    const r = OML.player.aimRay(), o = r.origin.clone().addScaledVector(r.dir, 0.9);
+    const hit = OML.chiquito.hit(o, r.dir, 60);
+    if (hit) OML.chiquito.say(hit.part === 'head' ? '¡En la cabeza no!' : '¡Ay! ¡Con corchos no!', hit.part === 'head' ? 'Not the head!' : 'Ouch! Not the corks!');
+    for (let i = 0; i < 5; i++) {
+      const m = corks.length >= 30 ? corks.shift().m : new THREE.Mesh(CORK_GEO, CORK);
+      if (!m.parent) OML.world.add(m);
+      m.position.copy(v1);
+      corks.push({ m, vel: r.dir.clone().multiplyScalar(18 + Math.random() * 4).add(new THREE.Vector3(noise(), noise(), noise()).multiplyScalar(1.6)), life: 6 });
+    }
+    pumpT = 0.25;
+  }
+  let pumpT = -1;
+  // reload (R): the gun tilts toward the player, the left hand pushes corks into the tube from below, then a pump
+  function reload() {
+    const H = OML.shop.hold('shotgun'); if (!H || !H.active || cool > 0) return;
+    cool = 1.1;
+    const tilt = { pos: [0.1, -0.3, -0.22], rot: [0.35, 0, 0.7] }, load = [0, 0.0, -0.06], back = [0, 0.045, FORE_Z + 0.09];
+    H.play([{ t: 0 }, { t: 0.25, view: tilt, left: { at: load, pose: 'pinch' } }, { t: 0.4, view: tilt, left: { at: [0, 0.0, -0.16], pose: 'pinch' } },
+      { t: 0.55, view: tilt, left: { at: load, pose: 'pinch' } }, { t: 0.75 }, { t: 0.9, parts: { fore: { pos: back } }, left: { at: back } }, { t: 1.05 }]);
+    pumpT = 0.9;
+  }
+  OML.onUpdate((dt) => {
+    cool -= dt;
+    if (pumpT > 0 && (pumpT -= dt) <= 0) { const H = OML.shop.hold('shotgun'); if (H && H.active) OML.sound.play('pump', { at: H.toWorld([0, 0, FORE_Z], v1) }); }
+    if (flashT > 0 && (flashT -= dt) <= 0) { const H = OML.shop.hold('shotgun'), fl = H && H.object && H.object.getObjectByName('flash'); if (fl) fl.visible = false; }
+    for (let i = corks.length - 1; i >= 0; i--) {
+      const k = corks[i]; k.vel.y -= 9.8 * dt; k.m.position.addScaledVector(k.vel, dt); k.m.rotation.x += dt * 14;
+      const gy = OML.world.heightAt(k.m.position.x, k.m.position.z) + 0.01;
+      if (k.m.position.y < gy) { k.m.position.y = gy; if (k.vel.y < -2) OML.sound.play('pok', { at: k.m.position, volume: 0.5, pitch: 0.8 + Math.random() * 0.5 }); k.vel.y *= -0.35; k.vel.x *= 0.6; k.vel.z *= 0.6; }
+      if ((k.life -= dt) <= 0) { k.m.removeFromParent(); corks.splice(i, 1); }
+    }
+  });
+}
+// ==END-OML-MOD==
+<<<END RECIPE>>>
+
+<<<RECIPE c-kart>>>
+RECIPE c. A new drivable vehicle: a go-kart the old man gets in with E and drives with W/S/A/D.
+Teaches: OML.vehicles.add (model with named wheels and steering wheel, seat with hands on the wheel, engine sound), OML.save.
+File: atlas.go-kart.omlmod
+
+// ==OML-MOD==
+// id: atlas.go-kart
+// version: 1.1.0
+// name: Go-kart
+// name-es: Kart
+// author: Atlas
+// description: A go-kart in the yard. Look at it and press E to sit; W/S/A/D drive, Space brakes, H horn, E gets out.
+// description-es: Un kart en el patio. Míralo y aprieta E para sentarte; W/S/A/D maneja, Espacio frena, H bocina, E bajarse.
+// usage: The kart appears in front of you. Look at it and press E. W/S/A/D drive, Space brakes, H honks, E gets out.
+// usage-es: El kart aparece delante tuyo. Míralo y aprieta E. W/S/A/D maneja, Espacio frena, H toca bocina, E te bajas.
+// ==/OML-MOD==
+export default function (OML) {
+  const { THREE } = OML;
+  const M = (color, r = 0.5, m = 0) => new THREE.MeshStandardMaterial({ color, roughness: r, metalness: m });
+  const PAINT = M(0x1f7ae0, 0.35, 0.3), BLACK = M(0x161616, 0.8), STEEL = M(0x9aa0a6, 0.3, 0.8), SEAT = M(0x2b2b2b, 0.7), YEL = M(0xffd23a, 0.4);
+  const part = (geo, mat, x, y, z, p) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = true; p.add(m); return m; };
+  // KART FRAME: origin on the ground in the middle of the rear axle, forward = -z, y up (like the game's vehicles)
+  const WB = 1.05;
+  function makeKart() {
+    const root = new THREE.Group();
+    part(new THREE.BoxGeometry(0.72, 0.06, 1.5), STEEL, 0, 0.12, -0.5, root);                        // chassis
+    part(new THREE.BoxGeometry(0.8, 0.16, 0.42), PAINT, 0, 0.2, -1.2, root).rotation.x = 0.25;      // nose
+    for (const s of [-1, 1]) part(new THREE.BoxGeometry(0.12, 0.14, 0.7), PAINT, s * 0.44, 0.18, -0.55, root); // side pods
+    part(new THREE.BoxGeometry(0.42, 0.06, 0.42), SEAT, 0, 0.22, -0.1, root);                        // seat
+    part(new THREE.BoxGeometry(0.42, 0.42, 0.06), SEAT, 0, 0.42, 0.12, root).rotation.x = -0.25;    // backrest
+    part(new THREE.BoxGeometry(0.3, 0.22, 0.28), BLACK, 0.25, 0.3, 0.32, root);                      // engine
+    part(new THREE.CylinderGeometry(0.03, 0.03, 0.3, 10), STEEL, -0.2, 0.3, 0.42, root).rotation.x = Math.PI / 2;
+    part(new THREE.CylinderGeometry(0.015, 0.015, 0.55, 8), STEEL, 0, 0.42, -0.55, root).rotation.x = 0.85; // steering column
+    // the steering wheel: a pivot tilted like the column; its z axis is the column, so turning it = rotation.z (vehicles.add does it)
+    const wheel = new THREE.Group(); wheel.name = 'steer'; wheel.position.set(0, 0.62, -0.72); wheel.rotation.x = 0.85 - Math.PI / 2; root.add(wheel);
+    part(new THREE.TorusGeometry(0.14, 0.018, 8, 24), BLACK, 0, 0, 0, wheel);
+    part(new THREE.BoxGeometry(0.26, 0.025, 0.03), YEL, 0, 0, 0, wheel);
+    const wheels = [];
+    for (const [x, z, r] of [[-0.48, -WB, 0.13], [0.48, -WB, 0.13], [-0.5, 0, 0.15], [0.5, 0, 0.15]]) {
+      const pv = new THREE.Group(); pv.position.set(x, r, z); root.add(pv);           // pivot: turns with the steering (front)
+      const spin = new THREE.Group(); pv.add(spin);                                      // spins with the speed
+      const w = part(new THREE.CylinderGeometry(r, r, 0.16, 18), BLACK, 0, 0, 0, spin); w.rotation.z = Math.PI / 2;
+      part(new THREE.CylinderGeometry(r * 0.5, r * 0.5, 0.17, 10), YEL, 0, 0, 0, w);
+      wheels.push({ pv, spin, r, front: z < 0 });
+    }
+    return { root, wheel, wheels };
+  }
+  // sounds: engine loop (pitch follows speed), horn, bump
+  let ph = 0; OML.sound.synth('engine', 1.2, () => { ph += 55 / 44100; const s = 2 * (ph % 1) - 1; return (0.55 * s + 0.25 * Math.sign(Math.sin(2 * Math.PI * ph * 2)) + 0.1 * (Math.random() * 2 - 1)) * 0.5; });
+  OML.sound.synth('horn', 0.45, (t, p) => (Math.sign(Math.sin(2 * Math.PI * 440 * t)) + Math.sign(Math.sin(2 * Math.PI * 554 * t))) * 0.25 * (p < 0.9 ? 1 : (1 - p) * 10));
+  OML.sound.synth('bump', 0.25, (t, p) => (Math.random() * 2 - 1) * (1 - p) ** 3 * 0.8);
+
+  const k = makeKart();
+  let kart = null, saved = null;
+  OML.save.onLoad((d) => { if (d && Number.isFinite(d.x) && Number.isFinite(d.z)) { saved = d; if (kart) kart.place(d.x, d.z, +d.yaw || 0); } });
+  OML.save.onSave(() => (kart ? kart.state() : saved));
+  OML.onReady(() => {
+    // THE VEHICLE: model + numbers. The game does the rest: E to get in, physics with the walls and trees, ground pitch/roll, grass flattened
+    // under it, wheels and steering wheel turning, engine pitch, the view turning with it, getting out to a free spot, and friends see it move.
+    kart = OML.vehicles.add({
+      model: k.root, at: saved || undefined,
+      wheelbase: WB, radius: 0.62, maxSpeed: 9, reverse: 3, accel: 5, turn: 0.5,
+      wheels: k.wheels.map((w) => ({ object: w.spin, radius: w.r })).concat(k.wheels.filter((w) => w.front).map((w) => ({ object: w.pv, radius: w.r, steer: true, spin: false }))),
+      steeringWheel: k.wheel, steerTurns: 1.6,
+      engine: 'engine', bump: 'bump',
+      seat: {
+        hip: [0, 0.26, -0.12], feet: { left: [-0.12, 0.2, -0.95], right: [0.12, 0.2, -0.95] }, knees: { left: [-0.16, 0.55, -0.62], right: [0.16, 0.55, -0.62] },
+        // the hands on the rim at 9 and 3 o'clock, in the STEERING WHEEL frame (on: the wheel): they turn with it
+        hands: {
+          right: { on: k.wheel, at: [0.14, 0, 0], thumb: [0, 1, 0], palm: [-0.4, 0, -1], pose: 'grip' },
+          left: { on: k.wheel, at: [-0.14, 0, 0], thumb: [0, 1, 0], palm: [0.4, 0, -1], pose: 'grip' },
+        },
+        prompt: { es: 'Subirse al kart', en: 'Get in the go-kart' },
+        hints: [{ key: 'W', es: 'Acelerar', en: 'Go' }, { key: 'S', es: 'Frenar y atrás', en: 'Brake and reverse' }, { key: 'A', es: 'Doblar (A, D)', en: 'Steer (A, D)' }, { key: 'Space', es: 'Freno', en: 'Brake' }, { key: 'H', es: 'Bocina', en: 'Horn' }],
+      },
+    });
+    OML.input.onKey('KeyH', () => { if (kart.driving) OML.sound.play('horn', { at: kart.root.position }); });
+    OML.ui.toast('Hay un kart cerca: míralo y aprieta E', 'There is a go-kart nearby: look at it and press E');
+  });
+  return { state: () => (kart ? { ...kart.state(), speed: kart.speed, driving: kart.driving } : null) };
+}
+// ==END-OML-MOD==
+<<<END RECIPE>>>
+
+<<<RECIPE d-vecino>>>
+RECIPE d. A new character (NPC): Tito, a neighbor who walks around and talks (E).
+Teaches: a figure built from simple shapes with pivots, a procedural walk cycle, wandering with OML.world.collide, facing the player,
+OML.player.interact (E), a speech bubble in OML.ui.panel projected with OML.world.camera, cartoon voice blips.
+File: atlas.neighbor-tito.omlmod
+
+// ==OML-MOD==
+// id: atlas.neighbor-tito
+// version: 1.1.0
+// name: Neighbor Tito
+// name-es: El vecino Tito
+// author: Atlas
+// description: Tito, a neighbor, walks around the yard. Look at him and press E to chat.
+// description-es: Tito, un vecino, pasea por el patio. Míralo y aprieta E para charlar.
+// usage: Tito walks near where you start. Look at him and press E to talk (again for the next line).
+// usage-es: Tito pasea cerca de donde empiezas. Míralo y aprieta E para charlar (otra vez, la frase que sigue).
+// ==/OML-MOD==
+export default function (OML) {
+  const { THREE } = OML;
+  const M = (color, r = 0.6) => new THREE.MeshStandardMaterial({ color, roughness: r });
+  const SKIN = M(0xe0a47c), SHIRT = M(0x3d7fb8), PANTS = M(0x5b4636), SHOE = M(0x2a1c14), HAT = M(0xe8dcb4), DARK = M(0x1a1a1a, 0.3), MUST = M(0xd9d9d9, 0.8);
+  const part = (geo, mat, x, y, z, p) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = true; p.add(m); return m; };
+  const limb = (r, len, mat, parent, x, y, z) => { const pv = new THREE.Group(); pv.position.set(x, y, z); parent.add(pv); part(new THREE.CapsuleGeometry(r, len, 4, 10), mat, 0, -len / 2 - r, 0, pv); return pv; };
+  // the figure faces -z (like the player and the vehicles); 1.7 m tall
+  function makeTito() {
+    const root = new THREE.Group(), body = new THREE.Group(); root.add(body);
+    const legs = [limb(0.075, 0.7, PANTS, body, -0.1, 0.86, 0), limb(0.075, 0.7, PANTS, body, 0.1, 0.86, 0)];
+    for (const l of legs) part(new THREE.BoxGeometry(0.12, 0.08, 0.24), SHOE, 0, -0.9, -0.05, l);
+    part(new THREE.CapsuleGeometry(0.2, 0.4, 6, 14), SHIRT, 0, 1.12, 0, body).scale.set(1, 1, 0.8); // torso with a belly
+    const arms = [limb(0.06, 0.52, SHIRT, body, -0.27, 1.38, 0), limb(0.06, 0.52, SHIRT, body, 0.27, 1.38, 0)];
+    for (const a of arms) part(new THREE.SphereGeometry(0.07, 10, 8), SKIN, 0, -0.66, 0, a);
+    const head = new THREE.Group(); head.position.set(0, 1.5, 0); body.add(head);
+    part(new THREE.SphereGeometry(0.14, 18, 14), SKIN, 0, 0.12, 0, head);
+    for (const s of [-1, 1]) part(new THREE.SphereGeometry(0.018, 8, 6), DARK, s * 0.05, 0.16, -0.125, head);
+    part(new THREE.SphereGeometry(0.03, 10, 8), SKIN, 0, 0.12, -0.15, head);                          // nose
+    part(new THREE.BoxGeometry(0.12, 0.03, 0.03), MUST, 0, 0.08, -0.14, head);                       // mustache
+    const mouth = part(new THREE.BoxGeometry(0.05, 0.02, 0.01), DARK, 0, 0.045, -0.135, head);
+    part(new THREE.CylinderGeometry(0.25, 0.25, 0.015, 24), HAT, 0, 0.22, 0, head);                  // straw hat brim
+    part(new THREE.CylinderGeometry(0.12, 0.14, 0.12, 20), HAT, 0, 0.28, 0, head);
+    return { root, body, legs, arms, head, mouth };
+  }
+  // "voice": short random blips (one per syllable), like many cartoon games
+  for (let i = 0; i < 3; i++) OML.sound.synth('blip' + i, 0.09, (t, p) => Math.sin(2 * Math.PI * (180 + i * 35) * t * (1 + 0.3 * Math.sin(t * 80))) * Math.sin(Math.PI * p) * 0.5);
+  const LINES = [
+    ['¡Buenas! Qué lindo te está quedando el pasto.', 'Hi there! Your lawn is looking great.'],
+    ['Yo antes cortaba con tijera, ¿sabías?', 'I used to cut mine with scissors, you know?'],
+    ['Si ves a Chiquito, dile que me debe una bolsa.', 'If you see Chiquito, tell him he owes me a bag.'],
+    ['Bueno, sigo con mi paseo. ¡Chau!', 'Well, back to my walk. Bye!'],
+  ];
+  const T = { x: 0, z: 0, yaw: 0, tx: 0, tz: 0, wait: 1, phase: 0, talk: 0, line: -1, home: null, stuck: 0 };
+  const v1 = new THREE.Vector3();
+  const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+  let tito = null, bubble = null;
+  OML.onReady(() => {
+    tito = makeTito(); OML.world.add(tito.root);
+    const p = OML.player.pos(); T.home = { x: p.x + 4, z: p.z + 3 };
+    const h0 = OML.world.collide(T.home.x, T.home.z, 0.35); T.x = T.tx = h0.x; T.z = T.tz = h0.z;
+    // the speech bubble: an HTML layer (text only with textContent)
+    bubble = document.createElement('div');
+    bubble.style.cssText = 'position:absolute;transform:translate(-50%,-100%);max-width:280px;padding:8px 12px;border-radius:12px;background:#fffdf3;color:#222;font:600 16px/1.3 sans-serif;box-shadow:0 3px 10px rgba(0,0,0,.35);display:none;text-align:center';
+    OML.ui.panel().appendChild(bubble);
+    function say(i) { T.line = i; T.talk = 4.5; bubble.textContent = OML.ui.T(LINES[i][0], LINES[i][1]); T.blipT = 0; T.blips = Math.ceil(LINES[i][0].length / 4); }
+    function newTarget() { for (let k = 0; k < 8; k++) { const a = Math.random() * 6.28, r = 1.5 + Math.random() * 5, c = OML.world.collide(T.home.x + Math.cos(a) * r, T.home.z + Math.sin(a) * r, 0.35); if (Math.hypot(c.x - T.x, c.z - T.z) > 1) { T.tx = c.x; T.tz = c.z; return; } } }
+    // E to talk: look at him (his own meshes) and press E; he is also an obstacle the player bumps into
+    OML.player.interact({ object: tito.root, prompt: { es: 'Hablar con Tito', en: 'Talk to Tito' }, reach: 3, obstacle: 0.35, onPress: () => say((T.line + 1) % LINES.length) });
+    OML.onUpdate((dt, t) => {
+      const pp = OML.player.pos(), dP = Math.hypot(pp.x - T.x, pp.z - T.z);
+      let speed = 0, wantYaw = T.yaw;
+      if (T.talk > 0) { // talking: stop, face the player, mouth and hand move, a blip per syllable
+        T.talk -= dt; wantYaw = Math.atan2(-(pp.x - T.x), -(pp.z - T.z));
+        if (T.blips > 0 && (T.blipT -= dt) <= 0) { T.blipT = 0.11; T.blips--; OML.sound.play('blip' + ((Math.random() * 3) | 0), { at: v1.set(T.x, 1.5, T.z), pitch: 0.9 + Math.random() * 0.25 }); }
+        tito.mouth.scale.y = T.blips > 0 ? 1 + 2.5 * Math.abs(Math.sin(T.talk * 22)) : 1;
+        tito.arms[1].rotation.x = -0.9 + Math.sin(T.talk * 5) * 0.3; tito.arms[1].rotation.z = 0.2;
+        if (T.talk <= 0) { tito.arms[1].rotation.set(0, 0, 0); if (T.line === LINES.length - 1) T.wait = 0; }
+      } else if (dP < 1.6) { wantYaw = Math.atan2(-(pp.x - T.x), -(pp.z - T.z)); } // close: wait looking at the player
+      else if ((T.wait -= dt) <= 0) {
+        const dx = T.tx - T.x, dz = T.tz - T.z, d = Math.hypot(dx, dz);
+        if (d < 0.2) { T.wait = 1.5 + Math.random() * 3; newTarget(); }
+        else {
+          speed = 1.1; wantYaw = Math.atan2(-dx, -dz);
+          const c = OML.world.collide(T.x + (dx / d) * speed * dt, T.z + (dz / d) * speed * dt, 0.35);
+          if (Math.hypot(c.x - T.x, c.z - T.z) < speed * dt * 0.3) { if ((T.stuck += dt) > 1) { T.stuck = 0; newTarget(); } } else T.stuck = 0;
+          T.x = c.x; T.z = c.z;
+        }
+      }
+      T.yaw += wrap(wantYaw - T.yaw) * Math.min(1, dt * 6);
+      // walk cycle: legs and arms swing opposite, the body bobs
+      T.phase += dt * speed * 5.5; const s = Math.sin(T.phase) * Math.min(1, speed);
+      tito.legs[0].rotation.x = s * 0.5; tito.legs[1].rotation.x = -s * 0.5;
+      tito.arms[0].rotation.x = -s * 0.4; if (T.talk <= 0) tito.arms[1].rotation.x = s * 0.4;
+      tito.body.position.y = Math.abs(Math.cos(T.phase)) * 0.03 * Math.min(1, speed);
+      tito.head.rotation.y = T.talk > 0 ? 0 : Math.sin(t * 0.5) * 0.3;
+      tito.root.position.set(T.x, OML.world.heightAt(T.x, T.z), T.z); tito.root.rotation.y = T.yaw;
+      // the bubble over his head (projected to the screen)
+      if (T.talk > 0) {
+        tito.head.getWorldPosition(v1); v1.y += 0.5; v1.project(OML.world.camera);
+        const on = v1.z < 1 && Math.abs(v1.x) < 1.1 && Math.abs(v1.y) < 1.1;
+        bubble.style.display = on ? 'block' : 'none';
+        if (on) { bubble.style.left = ((v1.x + 1) / 2 * 100) + '%'; bubble.style.top = ((1 - v1.y) / 2 * 100) + '%'; }
+      } else bubble.style.display = 'none';
+    });
+  });
+}
+// ==END-OML-MOD==
+<<<END RECIPE>>>
+
+<<<RECIPE e-clima>>>
+RECIPE e. Sky, time of day and weather: J cycles golden afternoon, sunset, night and a storm with rain and lightning.
+Teaches: OML.sky.set (hour, sky, rain, lightning) and OML.sky.reset.
+File: atlas.weather-time.omlmod
+
+// ==OML-MOD==
+// id: atlas.weather-time
+// version: 1.1.0
+// name: Weather and time of day
+// name-es: Clima y hora del día
+// author: Atlas
+// description: Press J to change the sky: golden afternoon, sunset, starry night and storm with rain and lightning.
+// description-es: Aprieta J para cambiar el cielo: tarde dorada, atardecer, noche estrellada y tormenta con lluvia y relámpagos.
+// usage: Press J to go through: golden afternoon (the game's), sunset, starry night, storm with rain and lightning.
+// usage-es: Aprieta J para pasar por: tarde dorada (la del juego), atardecer, noche estrellada, tormenta con lluvia y relámpagos.
+// ==/OML-MOD==
+export default function (OML) {
+  // OML.sky.set: the hour moves the sun (and the moon at night); sky = 'night' | 'overcast' | 'storm' draws its own dome; rain 0..1;
+  // lightning flashes with thunder. OML.sky.reset() = the game's sky again (also by itself when the mod is turned off).
+  const PRESETS = [
+    { es: 'Tarde dorada', en: 'Golden afternoon', sky: null },
+    { es: 'Atardecer', en: 'Sunset', sky: { hour: 17.5 } },
+    { es: 'Noche', en: 'Night', sky: { hour: 23 } },
+    { es: 'Tormenta', en: 'Storm', sky: { hour: 16, sky: 'storm', sunIntensity: 0.15, rain: 1, lightning: true } },
+  ];
+  let mode = 0;
+  OML.onReady(() => {
+    OML.input.onKey('KeyJ', () => {
+      mode = (mode + 1) % PRESETS.length;
+      const P = PRESETS[mode];
+      OML.sky.reset();
+      if (P.sky) OML.sky.set(P.sky);
+      OML.ui.toast('Cielo: ' + P.es, 'Sky: ' + P.en, 2);
+    });
+    OML.ui.toast('J: cambiar el cielo', 'J: change the sky');
+  });
+}
+// ==END-OML-MOD==
+<<<END RECIPE>>>
+
+<<<RECIPE f-plato-gigante>>>
+RECIPE f. Mowing: a giant 3.3 m deck (J on the mower) that really cuts that wide.
+Teaches: OML.mower.set (cutWidth, deckWidth: back by itself), OML.mower.deck (scale a part and undo it for its children), OML.onUnload.
+File: atlas.giant-deck.omlmod
+
+// ==OML-MOD==
+// id: atlas.giant-deck
+// version: 1.1.0
+// name: Giant mowing deck
+// name-es: Plato gigante
+// author: Atlas
+// description: Press J on the mower to switch to a 3.3 m wide mowing deck (it really cuts that wide) with two extra wheels.
+// description-es: Aprieta J en el tractor para cambiar a un plato de corte de 3,3 m (corta así de ancho de verdad) con dos rueditas más.
+// usage: Sitting on the mower, press J to switch between the giant 3.3 m deck and the normal one.
+// usage-es: Sentado en el tractor, aprieta J para cambiar entre el plato gigante de 3,3 m y el normal.
+// ==/OML-MOD==
+export default function (OML) {
+  const { THREE } = OML;
+  const K = 3;
+  const M = (color, r = 0.5, m = 0) => new THREE.MeshStandardMaterial({ color, roughness: r, metalness: m });
+  const RED = M(0x8e2b22, 0.55, 0.2), TIRE = M(0x181818, 0.85), STEEL = M(0x8d9298, 0.35, 0.8);
+  let on = false, kit = null;
+  const wheels = [];
+  OML.sound.synth('clunk', 0.35, (t, p) => (Math.random() * 2 - 1) * (1 - p) ** 4 * 0.8 + Math.sin(2 * Math.PI * 90 * t) * (1 - p) ** 2 * 0.6);
+  OML.onReady(() => {
+    const deck = OML.mower.deck; // the visible deck of MY mower (it goes up and down with the cutting height)
+    // two caster wheels at the ends of the wide deck (children of the deck)
+    kit = new THREE.Group(); kit.visible = false; deck.add(kit);
+    for (const s of [-1, 1]) {
+      const arm = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.05, 0.4), STEEL); arm.position.set(s * 0.53, 0.06, 0.1); kit.add(arm);
+      const pv = new THREE.Group(); pv.position.set(s * 0.53, -0.02, 0.32); kit.add(pv);
+      const w = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.05, 16), TIRE); w.rotation.z = Math.PI / 2; w.castShadow = true; pv.add(w); wheels.push(w);
+      const fender = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.04, 0.5), RED); fender.position.set(s * 0.56, 0.14, -0.1); kit.add(fender);
+    }
+    // when the mod is turned off: the deck back to normal (OML.mower.set goes back by itself)
+    OML.onUnload(() => { deck.scale.x = 1; kit.removeFromParent(); });
+    const base = OML.mower.get();
+    function toggle() {
+      on = !on;
+      // the cut is read live from these values: a wider cutWidth really cuts wider (and counts for the job, and for friends)
+      OML.mower.set(on ? { cutWidth: base.cutWidth * K, deckWidth: base.deckWidth * K } : { cutWidth: null, deckWidth: null });
+      deck.scale.x = on ? K : 1; kit.visible = on;
+      // the casters are children of the scaled deck: undo the scale on them so the wheels stay round
+      for (const c of kit.children) c.scale.x = on ? 1 / K : 1;
+      OML.sound.play('clunk', { at: deck.getWorldPosition(new THREE.Vector3()) });
+      OML.ui.toast(on ? 'Plato gigante: 3,3 m' : 'Plato normal', on ? 'Giant deck: 3.3 m' : 'Normal deck', 2);
+    }
+    OML.input.onKey('KeyJ', () => { if (OML.vehicles.seated() && OML.vehicles.seated().kind === 'mower') toggle(); });
+    OML.onUpdate((dt) => {
+      if (!on) return;
+      const v = OML.mower.speed;
+      for (const w of wheels) w.rotation.x -= (v / 0.07) * dt;
+    });
+    OML.ui.toast('Sentado en el tractor: J = plato gigante', 'On the mower: J = giant deck');
+  });
+}
+// ==END-OML-MOD==
+<<<END RECIPE>>>
+
+<<<RECIPE g-burbujas>>>
+RECIPE g. An object with its own animation, used with several keys and clicks: a bubble kit (bottle in the left hand, wand in
+the right). Hold left click = blow, right click = giant bubble, U = color, I = dip the wand (animation).
+Teaches: a shop item with two different grips (can and pinch), a hand that follows a moving part (on), keyframes, held left click,
+particles with their own life.
+File: atlas.bubble-kit.omlmod
+
+// ==OML-MOD==
+// id: atlas.bubble-kit
+// version: 1.1.0
+// name: Bubble kit
+// name-es: Kit de burbujas
+// author: Atlas
+// description: Chiquito sells a bubble kit: bottle in one hand, wand in the other. Hold left click to blow, right click = giant bubble, U = color, I = dip the wand.
+// description-es: Chiquito vende un kit de burbujas: frasco en una mano, varita en la otra. Mantén clic izquierdo para soplar, clic derecho = burbuja gigante, U = color, I = mojar la varita.
+// usage: Buy it from Chiquito (flyer, MODS tab, $35). In the hands: hold left click to blow, right click = giant bubble, U = color, I = dip the wand, E = put it down.
+// usage-es: Cómpralo a Chiquito (folleto, ficha MODS, $35). En las manos: mantén clic izquierdo para soplar, clic derecho = burbuja gigante, U = color, I = mojar la varita, E = dejarlo.
+// ==/OML-MOD==
+export default function (OML) {
+  const { THREE } = OML;
+  const M = (color, r = 0.4, o = {}) => new THREE.MeshStandardMaterial({ color, roughness: r, ...o });
+  const BOTTLE = M(0x8fd3ff, 0.1, { transparent: true, opacity: 0.55 }), CAP = M(0xff5aa5, 0.4), WAND = M(0xffd23a, 0.35), SOAP = M(0xbff3ff, 0.1, { transparent: true, opacity: 0.6, side: THREE.DoubleSide });
+  const part = (geo, mat, x, y, z, p) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = true; p.add(m); return m; };
+  // KIT FRAME (how it is held): the bottle at the origin (its center, upright), the wand 30 cm to the right and a bit higher, upright.
+  // Named parts: 'wand' (moves when dipping) and 'film' (the soap in the ring). On the ground the shop stands it on its base.
+  const WAND_AT = [0.3, 0.13, -0.05];
+  function makeKit() {
+    const g = new THREE.Group();
+    part(new THREE.CylinderGeometry(0.035, 0.04, 0.12, 16), BOTTLE, 0, 0, 0, g);
+    part(new THREE.CylinderGeometry(0.02, 0.02, 0.025, 12), CAP, 0, 0.07, 0, g);
+    const wand = new THREE.Group(); wand.name = 'wand'; wand.position.set(...WAND_AT); wand.rotation.x = -0.35; g.add(wand);
+    part(new THREE.CylinderGeometry(0.005, 0.005, 0.2, 6), WAND, 0, 0, 0, wand);
+    part(new THREE.TorusGeometry(0.03, 0.005, 6, 20), WAND, 0, 0.13, 0, wand);
+    part(new THREE.CircleGeometry(0.028, 18), SOAP, 0, 0.13, 0, wand).name = 'film';
+    return g;
+  }
+  OML.shop.add({
+    id: 'bubbles', name: { en: 'Bubble kit', es: 'Kit de burbujas' }, sub: { en: 'Click: blow bubbles', es: 'Clic: hacer burbujas' }, price: 35,
+    model: makeKit, behavior: 'toss', scale: 1,
+    hints: [{ key: 'LMB', es: 'Soplar (mantener)', en: 'Blow (hold)' }, { key: 'RMB', es: 'Burbuja gigante', en: 'Giant bubble' }, { key: 'U', es: 'Color', en: 'Color' }, { key: 'I', es: 'Mojar la varita', en: 'Dip the wand' }],
+    // LEFT hand: fist around the bottle (handle axis = the bottle's up). RIGHT hand: pinch the wand stick near its bottom, ON the 'wand'
+    // part: when the wand moves (dipping), the hand goes with it
+    hold: {
+      view: { pos: [-0.14, -0.33, -0.36], rot: [0, 0, 0] },
+      left: { at: [0, 0, 0], thumb: [0, 1, 0], palm: [1, 0, 0], pose: 'can' },
+      right: { on: 'wand', at: [0, -0.07, 0], thumb: [0, 1, 0], palm: [-1, 0, 0], pose: 'pinch' },
+    },
+    onUse: () => { big = true; },
+  });
+  let ph = 0; OML.sound.synth('blow', 0.6, (t, p) => { ph += (Math.random() * 2 - 1 - ph) * 0.08; return ph * Math.sin(Math.PI * p) * 1.2; });
+  OML.sound.synth('blop', 0.12, (t, p) => Math.sin(2 * Math.PI * (900 + 1400 * p) * t) * (1 - p) ** 2 * 0.4);
+  OML.sound.synth('slosh', 0.4, (t, p) => (Math.random() * 2 - 1) * Math.sin(Math.PI * p) * (0.5 + 0.5 * Math.sin(t * 60)) * 0.5);
+  const HUES = [0.55, 0.85, 0.15, 0.35];
+  const BUB = new THREE.SphereGeometry(1, 16, 12), bubbles = [];
+  let hue = 0, big = false, soap = 1, dipping = false, blowT = 0;
+  const v1 = new THREE.Vector3(), v2 = new THREE.Vector3();
+  const H = () => OML.shop.hold('bubbles');
+  // dip: the wand goes down into the bottle and back (keyframes of the 'wand' part; the right hand follows it because of on: 'wand')
+  const DOWN = [Math.PI, 0, 0]; // (the ring points down, into the bottle)
+  OML.input.onKey('KeyI', () => {
+    const h = H(); if (!h || !h.active || dipping) return;
+    dipping = true; OML.sound.play('blop', { volume: 0.2 });
+    h.play([{ t: 0 }, { t: 0.35, parts: { wand: { pos: [0, 0.23, 0], rot: DOWN } } }, { t: 0.55, parts: { wand: { pos: [0, 0.17, 0], rot: DOWN } } }, { t: 0.75, parts: { wand: { pos: [0, 0.23, 0], rot: DOWN } } }, { t: 1.05 }])
+      .then(() => { dipping = false; soap = 1; });
+    OML.sound.play('slosh', { at: h.toWorld([0, 0, 0], v1) });
+  }, { holding: 'bubbles' });
+  OML.input.onKey('KeyU', () => { hue = (hue + 1) % HUES.length; OML.ui.hint('Color nuevo', 'New color', 1); }, { holding: 'bubbles' });
+  function blowOne(r) {
+    const h = H(); if (!h || !h.active) return;
+    if (bubbles.length >= 60) { const o = bubbles.shift(); o.m.removeFromParent(); o.m.material.dispose(); }
+    const m = new THREE.Mesh(BUB, new THREE.MeshStandardMaterial({ color: new THREE.Color().setHSL(HUES[hue] + Math.random() * 0.08, 0.7, 0.75), transparent: true, opacity: 0.35, roughness: 0.05, metalness: 0.3, depthWrite: false }));
+    h.object.getObjectByName('film').getWorldPosition(m.position); m.scale.setScalar(0.01); OML.world.add(m);
+    const dir = OML.player.aimRay().dir;
+    bubbles.push({ m, r, vel: dir.clone().multiplyScalar(1.2 + Math.random()).add(v2.set(Math.random() - 0.5, 0.3 + Math.random() * 0.4, Math.random() - 0.5).multiplyScalar(0.6)), t: 0, life: 4 + Math.random() * 5 });
+  }
+  OML.onUpdate((dt) => {
+    const h = H(), on = !!(h && h.active);
+    if (on) {
+      const film = h.object.getObjectByName('film');
+      film.visible = soap > 0.05; film.material.color.setHSL(HUES[hue], 0.8, 0.8);
+      // held left click = blow (the shop item is "hold": the click never throws it)
+      if (OML.input.isMouseDown('left') && !dipping && soap > 0.05) {
+        blowT -= dt; soap = Math.max(0, soap - dt * 0.12);
+        if (blowT <= 0) { blowT = 0.09; blowOne(0.04 + Math.random() * 0.05); OML.sound.play('blow', { at: film.getWorldPosition(v1), volume: 0.25, pitch: 0.9 + Math.random() * 0.2 }); }
+      }
+      if (big) { big = false; if (soap > 0.3) { soap -= 0.3; blowOne(0.45); OML.sound.play('blow', { at: film.getWorldPosition(v1), pitch: 0.6 }); } else OML.ui.hint('Moja la varita (I)', 'Dip the wand (I)', 2); }
+      if (soap <= 0.05 && Math.random() < dt) OML.ui.hint('Moja la varita (I)', 'Dip the wand (I)', 2);
+    }
+    for (let i = bubbles.length - 1; i >= 0; i--) {
+      const b = bubbles[i]; b.t += dt;
+      b.vel.multiplyScalar(Math.exp(-dt * 0.8)); b.vel.y += (0.08 - b.r * 0.2) * dt;
+      b.m.position.addScaledVector(b.vel, dt); b.m.position.x += Math.sin(b.t * 3 + i) * dt * 0.15;
+      const s = b.r * Math.min(1, b.t * 4) * (1 + Math.sin(b.t * 9 + i) * 0.04); b.m.scale.set(s, s * (1 - Math.sin(b.t * 7) * 0.05), s);
+      if (b.t > b.life || b.m.position.y < OML.world.heightAt(b.m.position.x, b.m.position.z) + b.r * 0.5) {
+        OML.sound.play('blop', { at: b.m.position, volume: 0.4, pitch: 0.8 + Math.random() * 0.6 / (b.r * 5 + 0.5) });
+        b.m.removeFromParent(); b.m.material.dispose(); bubbles.splice(i, 1);
+      }
+    }
+  });
+}
+// ==END-OML-MOD==
+<<<END RECIPE>>>
+
+<<<RECIPE h-globos-coop>>>
+RECIPE h. Co-op: party balloons that look the same for every player. H releases a balloon, J pops the one you look at.
+Teaches: OML.net events (spawn and pop) instead of frames, a motion that depends only on the balloon's own clock and seed,
+checking every received field, ids made from the player id. Tested with two players.
+File: atlas.party-balloons.omlmod
+
+// ==OML-MOD==
+// id: atlas.party-balloons
+// version: 1.0.0
+// name: Party balloons (co-op)
+// name-es: Globos de fiesta (co-op)
+// author: Atlas
+// description: H releases a balloon, J pops the one you look at. With friends, everybody sees the same balloons.
+// description-es: H suelta un globo, J revienta el que miras. Con amigos, todos ven los mismos globos.
+// usage: H releases a balloon in front of you, J pops the one you look at. Friends with the mod see the same balloons.
+// usage-es: H suelta un globo delante tuyo, J revienta el que miras. Los amigos con el mod ven los mismos globos.
+// ==/OML-MOD==
+export default function (OML) {
+  const { THREE } = OML;
+  const COLORS = [0xff4057, 0xffc93c, 0x3ccf6e, 0x3a8dff, 0xb45cff, 0xff8a2a];
+  const GEO = new THREE.SphereGeometry(0.28, 20, 16).scale(1, 1.18, 1), KNOT = new THREE.ConeGeometry(0.04, 0.07, 8), STRING = new THREE.CylinderGeometry(0.004, 0.004, 1, 4);
+  const MATS = COLORS.map((c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.25, metalness: 0.05 })), WHITE = new THREE.MeshStandardMaterial({ color: 0xeeeeee });
+  OML.sound.synth('pop', 0.2, (t, p) => (Math.random() * 2 - 1) * (1 - p) ** 6 * 0.9);
+  OML.sound.synth('squeak', 0.35, (t, p) => Math.sin(2 * Math.PI * (700 + 500 * p) * t) * Math.sin(Math.PI * p) * 0.35);
+  const live = new Map(); // id → { g, x, y, z, t, c }
+  let n = 0;
+  const myId = () => { const me = OML.net.players().find((p) => p.me); return me ? String(me.id) : 'solo'; };
+  function spawn(id, x, y, z, c) {
+    if (live.has(id) || live.size >= 40) return;
+    const g = new THREE.Group();
+    const b = new THREE.Mesh(GEO, MATS[c]); b.position.y = 1.2; b.castShadow = true; g.add(b);
+    const k = new THREE.Mesh(KNOT, MATS[c]); k.position.y = 0.86; k.rotation.x = Math.PI; g.add(k);
+    const s = new THREE.Mesh(STRING, WHITE); s.position.y = 0.42; s.scale.y = 0.84; g.add(s);
+    g.position.set(x, y, z); OML.world.add(g);
+    live.set(id, { g, x, y, z, t: 0, c, seed: (id.length * 7 + c) % 10 });
+    OML.sound.play('squeak', { at: g.position, pitch: 0.9 + Math.random() * 0.2 });
+  }
+  function pop(id) {
+    const b = live.get(id); if (!b) return;
+    OML.sound.play('pop', { at: b.g.position, pitch: 0.9 + Math.random() * 0.3 });
+    b.g.removeFromParent(); live.delete(id);
+  }
+  // MESSAGES: everything that arrives comes from another player: check every field before using it
+  const okNum = (v, lim) => typeof v === 'number' && Number.isFinite(v) && Math.abs(v) < lim;
+  OML.net.on((d) => {
+    if (!d || typeof d !== 'object' || typeof d.id !== 'string' || d.id.length > 40) return;
+    if (d.t === 'spawn' && okNum(d.x, 5000) && okNum(d.y, 500) && okNum(d.z, 5000) && Number.isInteger(d.c) && d.c >= 0 && d.c < COLORS.length) spawn(d.id, d.x, d.y, d.z, d.c);
+    else if (d.t === 'pop') pop(d.id);
+  });
+  OML.onReady(() => {
+    OML.input.onKey('KeyH', () => {
+      const p = OML.player.pos(), yaw = OML.player.yaw();
+      const x = p.x - Math.sin(yaw) * 1.2, z = p.z - Math.cos(yaw) * 1.2, y = OML.world.heightAt(x, z);
+      const id = myId() + ':' + (n++), c = (Math.random() * COLORS.length) | 0;
+      spawn(id, x, y, z, c);                                  // here, at once
+      OML.net.send({ t: 'spawn', id, x: +x.toFixed(2), y: +y.toFixed(2), z: +z.toFixed(2), c }); // and the same for the others
+    });
+    OML.input.onKey('KeyJ', () => {
+      const r = OML.player.aimRay(); let best = null, bd = 0.45;
+      const v = new THREE.Vector3();
+      for (const [id, b] of live) {
+        b.g.children[0].getWorldPosition(v); v.sub(r.origin); const t = v.dot(r.dir); if (t < 0) continue;
+        const d = v.addScaledVector(r.dir, -t).length(); if (d < bd) { bd = d; best = id; }
+      }
+      if (best) { pop(best); OML.net.send({ t: 'pop', id: best }); }
+    });
+    // the same motion everywhere: it depends only on the balloon's own clock and seed (no need to send positions every frame)
+    OML.onUpdate((dt) => {
+      for (const [id, b] of live) {
+        b.t += dt; const rise = Math.min(1, b.t / 2) * b.t * 0.55;
+        b.g.position.set(b.x + Math.sin(b.t * 1.3 + b.seed) * 0.25, b.y + rise, b.z + Math.cos(b.t * 1.1 + b.seed) * 0.25);
+        b.g.rotation.z = Math.sin(b.t * 2 + b.seed) * 0.12;
+        if (b.t > 25) { b.g.removeFromParent(); live.delete(id); }
+      }
+    });
+    OML.ui.toast('H: soltar un globo · J: reventar el que miras', 'H: release a balloon · J: pop the one you look at');
+  });
+  return { count: () => live.size, ids: () => [...live.keys()] };
+}
+// ==END-OML-MOD==
+<<<END RECIPE>>>
+
+<<<RECIPE i-chiquito-helicoptero>>>
+RECIPE i. Chiquito arrives in HIS OWN vehicle (a helicopter) instead of the pickup. The ONLY right way to change how Chiquito comes:
+OML.chiquito.vehicle in setup (never a separate vehicle that lands next to the pickup: the pickup would still come).
+Teaches: OML.chiquito.vehicle (model, bed with parts.crate, seat, arrive/leave with pose(t, out, ctx) and out.y for the air, ending at
+ctx.park), rotors and a looping sound in update(dt, info).
+File: atlas.chiquito-heli.omlmod
+
+// ==OML-MOD==
+// id: atlas.chiquito-heli
+// version: 1.0.0
+// name: Chiquito's helicopter
+// name-es: Chiquito en helicóptero
+// author: Atlas
+// description: Chiquito arrives in a helicopter instead of his pickup: it comes down where he always parks, he buys and sells as always, and it flies away.
+// description-es: Chiquito llega en helicóptero en vez de la camioneta: baja donde siempre estaciona, compra y vende como siempre y se va volando.
+// usage: Call Chiquito with the phone (or his flyer) as always: he comes in a helicopter. Bags go in the basket at the back.
+// usage-es: Llama a Chiquito con el teléfono (o el folleto) como siempre: viene en helicóptero. Las bolsas van en la canasta de atrás.
+// ==/OML-MOD==
+export default function (OML) {
+  const { THREE } = OML;
+  const M = (color, r = 0.5, m = 0) => new THREE.MeshStandardMaterial({ color, roughness: r, metalness: m });
+  const RED = M(0xd23a2a, 0.4), DARK = M(0x26292e, 0.6), GLASS = new THREE.MeshStandardMaterial({ color: 0x9fd6ff, roughness: 0.1, transparent: true, opacity: 0.45 });
+  const part = (geo, mat, x, y, z, p) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); p.add(m); return m; };
+  // the bed (where bags fall), in the vehicle frame: meters, y = 0 on the ground, forward = -z
+  const BED = { x0: -0.55, x1: 0.55, z0: 0.75, z1: 1.75, floor: 0.45, top: 0.85 };
+  function makeHeli(T) {
+    const g = new T.Group();
+    const cab = part(new T.SphereGeometry(1, 24, 16), RED, 0, 1.25, -0.35, g); cab.scale.set(0.95, 0.85, 1.25);
+    part(new T.SphereGeometry(0.72, 20, 14, 0, Math.PI * 2, 0, Math.PI / 2), GLASS, 0, 1.3, -0.7, g).rotation.x = -0.5;
+    const tail = part(new T.CylinderGeometry(0.12, 0.22, 3.2, 12), RED, 0, 1.45, 2.4, g); tail.rotation.x = Math.PI / 2;
+    part(new T.BoxGeometry(0.06, 0.7, 0.4), RED, 0, 1.75, 3.95, g);
+    for (const s of [-1, 1]) {
+      part(new T.CylinderGeometry(0.045, 0.045, 2.8, 8), DARK, s * 0.75, 0.06, -0.2, g).rotation.x = Math.PI / 2;
+      for (const z of [-0.9, 0.5]) part(new T.BoxGeometry(0.05, 0.42, 0.05), DARK, s * 0.68, 0.27, z, g).rotation.z = s * 0.3;
+    }
+    g.add(OML.chiquito.parts.crate(BED)); // a wooden crate exactly the size of BED
+    part(new T.CylinderGeometry(0.06, 0.06, 0.5, 8), DARK, 0, 2.2, -0.2, g);
+    const rotor = new T.Group(); rotor.name = 'rotor'; rotor.position.set(0, 2.45, -0.2); g.add(rotor);
+    for (let i = 0; i < 2; i++) part(new T.BoxGeometry(5.4, 0.03, 0.18), DARK, 0, 0, 0, rotor).rotation.y = i * Math.PI / 2;
+    const tr = new T.Group(); tr.name = 'tailRotor'; tr.position.set(0.12, 1.75, 4.0); g.add(tr);
+    for (let i = 0; i < 2; i++) part(new T.BoxGeometry(0.03, 0.9, 0.1), DARK, 0, 0, 0, tr).rotation.x = i * Math.PI / 2;
+    return g;
+  }
+  let ph = 0, spin = 0, snd = null;
+  OML.sound.synth('chop', 1, (t) => { ph += (60 + 10 * Math.sin(t * 6.28)) / 44100; const k = Math.max(0, Math.sin(2 * Math.PI * 12 * t)) ** 6; return (k * 0.7 + 0.15 * (Math.random() * 2 - 1)) * 0.6 + 0.1 * Math.sin(2 * Math.PI * ph); });
+  const UP = 18, IN = 5, DOWN = 4; // meters high, seconds flying in, seconds coming down
+  OML.chiquito.vehicle({
+    model: makeHeli, bed: BED, // Chiquito sits in the cabin (chiquito: 'seated' is the default)
+    seat: { x: -0.32, y: 0.92, z: -0.45 }, window: { x: -0.85, y0: 0.9, y1: 1.6, z0: -0.9, z1: 0.1 },
+    // ARRIVING: pose(t, out, ctx) = where it is at second t. It must end exactly at ctx.park (where his truck always parks).
+    arrive: {
+      seconds: IN + DOWN,
+      pose(t, out, ctx) {
+        const P = ctx.park, gy = ctx.heightAt(P.x, P.z), back = 60;
+        out.yaw = P.yaw;
+        if (t < IN) { // flying in from behind, high up, slowing down
+          const u = 1 - (1 - t / IN) ** 2, d = back * (1 - u);
+          out.x = P.x + Math.sin(P.yaw) * d; out.z = P.z + Math.cos(P.yaw) * d; out.y = gy + UP + 10 * (1 - u); out.pitch = -0.25 * (1 - u);
+        } else { // straight down, slowing near the ground
+          const u = (t - IN) / DOWN, k = 1 - (1 - u) ** 2;
+          out.x = P.x; out.z = P.z; out.y = gy + UP * (1 - k); out.roll = 0.04 * Math.sin(t * 3) * (1 - u);
+        }
+      },
+    },
+    // LEAVING: straight up, then forward and away (starts at ctx.park)
+    leave: {
+      seconds: 9,
+      pose(t, out, ctx) {
+        const P = ctx.park, gy = ctx.heightAt(P.x, P.z), up = Math.min(1, t / 3), fwd = Math.max(0, t - 3) ** 2 * 1.6;
+        out.yaw = P.yaw; out.x = P.x - Math.sin(P.yaw) * fwd; out.z = P.z - Math.cos(P.yaw) * fwd;
+        out.y = gy + UP * (1 - (1 - up) ** 2) + fwd * 0.3; out.pitch = t > 3 ? -0.2 : 0;
+      },
+    },
+    // EVERY FRAME: the rotors spin while flying (and slow down when parked), with the chop sound
+    update(dt, info) {
+      const want = info.phase === 'arrive' || info.phase === 'leaving' ? 1 : 0;
+      spin += (want - spin) * Math.min(1, dt * (want ? 2 : 0.5));
+      const r = info.model.getObjectByName('rotor'), tr = info.model.getObjectByName('tailRotor');
+      if (r) r.rotation.y += dt * 40 * spin; if (tr) tr.rotation.x += dt * 60 * spin;
+      if (spin > 0.05) { if (!snd) snd = OML.sound.play('chop', { loop: true, at: info.root.position, volume: 0 }); if (snd) snd.set({ at: info.root.position, volume: 1.6 * spin, pitch: 0.8 + 0.3 * spin }); }
+      else if (snd) { snd.stop(); snd = null; }
+    },
+  });
+}
+// ==END-OML-MOD==
+<<<END RECIPE>>>
+
+<<<RECIPE j-trampolin>>>
+RECIPE j. The old man's WHOLE BODY in the air: a trampoline that throws him 4 m up, with a backflip on J.
+Teaches: OML.player.body (launch, height, velocity, air, spin and rot for a flip that the view follows; he lands upright by himself),
+bouncing on something of yours (not the ground), the grass flattened under an object.
+File: atlas.trampoline.omlmod
+
+// ==OML-MOD==
+// id: atlas.trampoline
+// version: 1.0.0
+// name: Trampoline with flips
+// name-es: Trampolín con vueltas
+// author: Atlas
+// description: A trampoline in the yard: walk onto it and you bounce really high. J in the air does a full flip.
+// description-es: Un trampolín en el patio: súbete caminando y rebotas muy alto. J en el aire da una vuelta entera.
+// usage: Walk onto the trampoline (in front of you when the yard loads) and you bounce. J in the air: a flip. Walk off the edge to get down. K moves it in front of you.
+// usage-es: Camina hasta el trampolín (aparece delante tuyo) y rebotas. J en el aire: una vuelta. Sal por el borde para bajarte. K lo pone delante tuyo.
+// ==/OML-MOD==
+export default function (OML) {
+  const { THREE } = OML;
+  const M = (color, r = 0.6, m = 0) => new THREE.MeshStandardMaterial({ color, roughness: r, metalness: m });
+  const STEEL = M(0xc0c6cc, 0.3, 0.8), BED = M(0x1d2a55, 0.9), PAD = M(0x2f8f4e, 0.5);
+  const R = 1.6, TOP = 0.75, JUMP = 9, FLIP = 0.85; // radius (m), bed height (m), bounce speed (m/s, ~4 m high), flip time (s)
+  const tramp = new THREE.Group();
+  const part = (geo, mat, x, y, z) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = true; tramp.add(m); return m; };
+  part(new THREE.CylinderGeometry(R - 0.12, R - 0.12, 0.03, 40), BED, 0, TOP, 0);
+  part(new THREE.TorusGeometry(R, 0.09, 10, 48), PAD, 0, TOP + 0.02, 0).rotation.x = Math.PI / 2;
+  for (let i = 0; i < 6; i++) { const a = i / 6 * Math.PI * 2; part(new THREE.CylinderGeometry(0.035, 0.035, TOP, 8), STEEL, Math.cos(a) * (R - 0.05), TOP / 2, Math.sin(a) * (R - 0.05)); }
+  for (let i = 0; i < 24; i++) { const a = i / 24 * Math.PI * 2; part(new THREE.CylinderGeometry(0.012, 0.012, 0.14, 6), STEEL, Math.cos(a) * (R - 0.08), TOP - 0.01, Math.sin(a) * (R - 0.08)).rotation.set(0, -a, Math.PI / 2); }
+  let ph = 0;
+  OML.sound.synth('boing', 0.45, (t, p) => { ph += (180 + 260 * p + 30 * Math.sin(t * 70)) / 44100; return Math.sin(2 * Math.PI * ph) * (1 - p) * 0.7; });
+  OML.sound.synth('whoosh', 0.5, (t, p) => (Math.random() * 2 - 1) * Math.sin(Math.PI * p) * 0.4);
+  const B = () => OML.player.body;
+  let flipT = -1, squash = 0;
+  function placeAhead(d) { const p = OML.player.pos(), y = OML.player.yaw(), c = OML.world.collide(p.x - Math.sin(y) * d, p.z - Math.cos(y) * d, R); tramp.position.set(c.x, OML.world.heightAt(c.x, c.z), c.z); }
+  const onBed = () => { const p = OML.player.pos(); return Math.hypot(p.x - tramp.position.x, p.z - tramp.position.z) < R - 0.25; };
+  function bounce() {
+    B().launch(0, JUMP, 0); // straight up: W A S D still moves him a little in the air
+    B().set({ height: Math.max(B().height, TOP) }); // (from the bed, not from the ground under it)
+    squash = 1; OML.sound.play('boing', { at: tramp.position, pitch: 0.9 + Math.random() * 0.2 });
+  }
+  OML.onReady(() => {
+    placeAhead(4);
+    OML.world.add(tramp);
+    OML.world.flattenGrass(tramp.position.x, tramp.position.z, R + 0.2);
+    OML.ui.toast('Trampolín: súbete caminando, J en el aire da una vuelta', 'Trampoline: walk onto it, J in the air does a flip');
+  });
+  OML.input.onKey('KeyK', () => { if (OML.player.onFoot() && !B().air) placeAhead(4); });
+  OML.input.onKey('KeyJ', () => {
+    if (!B().air || flipT >= 0) return;
+    flipT = 0; B().set({ spin: [-Math.PI * 2 / FLIP, 0, 0] }); // a backflip: the whole body turns (the view too)
+    OML.sound.play('whoosh', { volume: 0.8 });
+  });
+  OML.onUpdate((dt) => {
+    if (!OML.player.pos() || !OML.player.onFoot()) return;
+    const b = B();
+    if (flipT >= 0 && (flipT += dt) >= FLIP) { flipT = -1; b.set({ spin: [0, 0, 0], rot: [0, 0, 0] }); }
+    // walking onto the bed starts the bounce; falling back onto the bed (not the ground) bounces again
+    if (!b.air && onBed()) bounce();
+    else if (b.air && b.velocity.y < 0 && onBed() && b.height <= TOP) { if (flipT >= 0) { flipT = -1; b.set({ spin: [0, 0, 0], rot: [0, 0, 0] }); } bounce(); }
+    // the bed sinks a little when he lands
+    squash = Math.max(0, squash - dt * 4);
+    tramp.children[0].position.y = TOP - 0.12 * Math.sin(squash * Math.PI);
+  });
+}
+// ==END-OML-MOD==
+<<<END RECIPE>>>
+
+<<<RECIPE k-mancha-coop>>>
+RECIPE k. Co-op game between players: tag. Uses OML.players() (every player with id, pos, head, onFoot) to see who touches whom.
+Teaches: OML.players() instead of sending positions yourself, the host as the referee (requests and answers with OML.net), something
+over a friend's head. Tested with two players.
+File: atlas.tag-game.omlmod
+
+// ==OML-MOD==
+// id: atlas.tag-game
+// version: 1.0.0
+// name: Tag
+// name-es: La mancha
+// author: Atlas
+// description: Tag with friends: whoever is "it" has a yellow arrow over the head and passes it by walking up to someone.
+// description-es: La mancha con amigos: el que la tiene lleva una flecha amarilla arriba de la cabeza y la pasa acercándose a otro.
+// usage: Play with friends (all with this mod). The host starts as "it". Walk up to someone (1.3 m) to pass it. No keys.
+// usage-es: Juega con amigos (todos con este mod). Empieza el anfitrión. Acércate a otro (1,3 m) para pasársela. Sin teclas.
+// ==/OML-MOD==
+export default function (OML) {
+  const { THREE } = OML;
+  const GOLD = new THREE.MeshStandardMaterial({ color: 0xffd23a, emissive: 0xffaa00, emissiveIntensity: 0.6, roughness: 0.3 });
+  const arrow = new THREE.Group();
+  const tip = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.32, 16), GOLD); tip.rotation.x = Math.PI; arrow.add(tip);
+  const tail = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.3, 10), GOLD); tail.position.y = 0.3; arrow.add(tail);
+  OML.sound.synth('tag', 0.3, (t, p) => Math.sin(2 * Math.PI * (520 + 380 * p) * t) * Math.sin(Math.PI * p) * 0.6);
+  let it = null, cool = 0, clock = 0; // who is "it" (player id); a short cooldown after passing it
+  // THE HOST DECIDES: a player asks "I tagged X", the host checks the distance itself and tells everyone
+  function setIt(id) { if (id === it) return; it = id; cool = 1.5; OML.sound.play('tag', { volume: 0.9 }); const me = OML.players().find((p) => p.me); if (me && me.id === id) OML.ui.toast('¡Te tocó! Tienes la mancha', "You're it!"); }
+  OML.net.on((d, from) => {
+    if (!d || typeof d !== 'object' || typeof d.id !== 'string' || d.id.length > 40) return;
+    const ids = OML.players().map((p) => p.id);
+    if (d.t === 'it' && from.host && ids.includes(d.id)) setIt(d.id);                 // only the host's word counts
+    if (d.t === 'tag' && OML.net.isHost && from.id === it && ids.includes(d.id) && near(from.id, d.id)) { setIt(d.id); OML.net.send({ t: 'it', id: d.id }); }
+  });
+  function near(a, b) { const L = OML.players(), A = L.find((p) => p.id === a), B = L.find((p) => p.id === b); return !!(A && B && A.pos && B.pos && A.pos.distanceTo(B.pos) < 1.8); }
+  OML.onReady(() => { OML.world.add(arrow); OML.ui.toast('La mancha: acércate a alguien para pasársela', 'Tag: walk up to someone to pass it'); });
+  let sendT = 0;
+  OML.onUpdate((dt) => {
+    const L = OML.players(); if (!L.length) return;
+    clock += dt; cool -= dt;
+    const host = L.find((p) => p.host) || L[0];
+    if (!it || !L.some((p) => p.id === it)) it = host.id;               // starts with the host (or when "it" left)
+    if (OML.net.isHost && (sendT -= dt) <= 0) { sendT = 2; OML.net.send({ t: 'it', id: it }, { reliable: false }); } // keep everyone in sync
+    const me = L.find((p) => p.me);
+    if (me.id === it && cool <= 0 && me.pos) for (const p of L) {
+      if (p.me || !p.pos || p.pos.distanceTo(me.pos) > 1.3) continue;
+      cool = 1.5;
+      if (OML.net.isHost) { setIt(p.id); OML.net.send({ t: 'it', id: p.id }); } else OML.net.send({ t: 'tag', id: p.id });
+      break;
+    }
+    // the arrow over the head of whoever is "it", for everyone (OML.players gives every player's head)
+    const who = L.find((p) => p.id === it);
+    arrow.visible = !!(who && who.head && L.length > 1);
+    if (arrow.visible) { arrow.position.set(who.head.x, who.head.y + 0.55 + Math.sin(clock * 4) * 0.06, who.head.z); arrow.rotation.y += dt * 2; }
+  });
+}
+// ==END-OML-MOD==
+<<<END RECIPE>>>
+
+<<<RECIPE l-regalos-app>>>
+RECIPE l. Messages from an app on the same PC (a livestream app sends "someone sent a gift"): a message and a ring painted around you.
+Teaches: OML.local.onMessage (only receiving; the player turns it on in Mods > Apps on this PC) and checking outside data field by field.
+File: atlas.live-gifts.omlmod
+
+// ==OML-MOD==
+// id: atlas.live-gifts
+// version: 1.0.0
+// name: Live gifts
+// name-es: Regalos del directo
+// author: Atlas
+// description: Your livestream app sends gifts and they show up in the game: a message and a ring of color painted around you.
+// description-es: Tu app de transmisiones manda regalos y aparecen en el juego: un aviso y un anillo de color pintado a tu alrededor.
+// usage: Mods > Apps on this PC > Turn on, and paste the address in your app. Each gift: a message and a ring on the grass.
+// usage-es: Mods > Apps de esta PC > Activar, y pega la dirección en tu app. Cada regalo: un aviso y un anillo en el pasto.
+// ==/OML-MOD==
+export default function (OML) {
+  // OML.local.onMessage: short texts from an app on the SAME PC, only if the player turned it on. msg = { text, data, at };
+  // data = the text read as JSON (null if it is not JSON). It comes from outside: check every field before using it.
+  const COLORS = [0xff4d6d, 0xffc145, 0x6ee7b7, 0x60a5fa, 0xc084fc];
+  let count = 0, last = '';
+  OML.local.onMessage((msg) => {
+    const d = msg.data && typeof msg.data === 'object' && !Array.isArray(msg.data) ? msg.data : null;
+    const user = d && typeof d.user === 'string' ? d.user.slice(0, 24) : '';
+    const gift = d && typeof d.gift === 'string' ? d.gift.slice(0, 24) : '';
+    const n = d && Number.isFinite(d.count) ? Math.max(1, Math.min(20, Math.round(d.count))) : 1;
+    count++; last = gift || msg.text.slice(0, 80);
+    if (gift) OML.ui.toast((user || '?') + ' mandó ' + n + ' × ' + gift, (user || '?') + ' sent ' + n + ' × ' + gift, 3);
+    else OML.ui.toast(last, last, 3);
+    const p = OML.player.pos();
+    const k = 6 + n, r = 1.5 + 0.1 * n;
+    for (let i = 0; i < k; i++) {
+      const a = (i / k) * Math.PI * 2;
+      OML.world.paint(p.x + Math.cos(a) * r, p.z + Math.sin(a) * r, { radius: 0.35, color: COLORS[count % COLORS.length] });
+    }
+  });
+  OML.onReady(() => {
+    if (!OML.local.enabled) OML.ui.hint('Para recibir regalos: Mods > Apps de esta PC > Activar', 'To get gifts: Mods > Apps on this PC > Turn on', 6);
+  });
+  return { count: () => count, last: () => last };
+}
+// ==END-OML-MOD==
+<<<END RECIPE>>>

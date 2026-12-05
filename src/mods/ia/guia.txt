@@ -1,0 +1,107 @@
+ONE MORE LAWN: HOW TO MAKE MODS / CÓMO HACER MODS
+{{MARK}} (the game writes this file and rewrites it when it updates / el juego escribe este archivo y lo vuelve a escribir al actualizarse)
+
+FOR PLAYERS
+The simplest way: talk to an AI (ChatGPT, Claude, Gemini, Copilot...). In the game: Mods > "Make or upload a mod" >
+"Copy technical instructions", paste them in the chat and write your idea below. The AI gives you a .omlmod file: download it and
+drag it into THIS folder (or onto the game window). If it only gives you text, use Mods > "Make or upload a mod" > "Paste mod from text". If your AI can read
+files on your computer, just ask it to read this file. Mods are files: a .omlmod you get from a friend also goes in this folder, and
+Mods > a mod's card > "Share" makes one for you to send.
+The instructions are long on purpose (they also explain how the game is made inside, for big ideas): paste them whole.
+To play with your mods: pick a level and choose "With mods". To leave the mods world, hold Esc for 2 seconds. A mod's card > "Info" says how to use it (also in the pause menu, Mods). To upload your mod to the Workshop you need a title, a description and a
+screenshot: play with the mod on and press F6.
+
+PARA JUGADORES
+La forma más sencilla: hablar con una IA (ChatGPT, Claude, Gemini, Copilot...). En el juego: Mods > "Crear o subir un mod" >
+"Copiar instrucciones técnicas", pégalas en el chat y escribe tu idea debajo. La IA te da un archivo .omlmod: descárgalo y
+arrástralo a ESTA carpeta (o a la ventana del juego). Si sólo te da texto, usa Mods > "Crear o subir un mod" > "Pegar mod desde texto". Si tu IA puede leer
+archivos de tu computadora, pídele que lea este archivo. Los mods son archivos: un .omlmod que te pasa un amigo también va en esta
+carpeta, y Mods > la tarjeta de un mod > "Compartir" te arma uno para mandar.
+Las instrucciones son largas a propósito (también explican cómo está hecho el juego por dentro, para ideas grandes): pégalas enteras.
+Para jugar con tus mods: elige un nivel y «Con mods». Para salir del mundo con mods, mantén Esc 2 segundos. La tarjeta de un mod > «Info» dice cómo se usa (también en la pausa, Mods). Para subir tu mod al Workshop hacen falta título, descripción y una
+captura: juega con el mod activado y aprieta F6.
+
+Mods are made by players, not by the One More Lawn developers. Use them at your own risk. / Los mods los hacen jugadores, no los
+creadores de One More Lawn. Se usan bajo tu propio riesgo.
+
+==========================================================================================================================
+FOR AN AI ASSISTANT
+
+If you are an AI assistant helping a player make a mod for One More Lawn, read this whole file first. It is plain text written by
+the game, nothing hidden: it explains how mods work, what is allowed, and how to deliver a mod that loads and works.
+For anything beyond simple objects and sounds (vehicles, the old man's body and hands, Chiquito, the mower, the sky, multiplayer),
+read PART 2 of the instructions at the end of this file: stable tools in detail, how the game is built inside and tested recipes.
+
+This folder is the game's mods folder. The game reads the .omlmod and .zip files that are directly in it (it ignores folders and
+other files; never write .js files here). It notices new files by itself.
+
+There are three ways to deliver a mod. Pick ONE:
+
+A) THE .omlmod FILE (best): write the mod as "<id>.omlmod" in THIS folder (example: "player.burger-rain.omlmod"), plain UTF-8 text whose
+   whole content is the single block of section 2 of the instructions below (from // ==OML-MOD== to // ==END-OML-MOD==). Nothing else:
+   the game builds the mod from it. To update it, write the file again (same id, higher version). Real sounds: name them in the code
+   (OML.sound.load('sounds/<name>.mp3')) and put the audio files in the "sounds" folder of this folder; the game adds them.
+   Then the player opens the game, goes to Mods, turns it on and accepts its code.
+
+B) THE ZIP (for bigger mods: 3D model files, textures, several code files): build the mod as a zip in THIS folder, named "<id>.zip" or
+   "<id>.omlmod" (a .omlmod can also be a zip). Then the player turns it on in Mods. The zip has these files at its root:
+
+     mod.json        the manifest (below)
+     code/main.js    the code: the same single block described in section 2 of the instructions below (header included; the header
+                     lines are just comments in a zip, the game reads mod.json instead)
+
+     sounds/<name>.wav|ogg|mp3   (optional) real sounds, if the player gives you audio files: up to 30 seconds and 2 MB each, 90 s in
+                     total. Load them in the code with OML.sound.load('sounds/<name>.mp3'). If the player only has the files, they can
+                     also put them in the "sounds" folder of this folder and paste the block in the game: it adds them by itself.
+
+   mod.json (JSON, UTF-8):
+     {
+       "format": "oml-mod",
+       "api": 1,
+       "id": "player.burger-rain",
+       "version": "1.0.0",
+       "name": { "en": "Burger rain", "es": "Lluvia de hamburguesas" },
+       "author": "Player",
+       "description": { "en": "Burgers fall from the sky.", "es": "Llueven hamburguesas del cielo." },
+       "usage": { "en": "Press K to start or stop the rain.", "es": "Aprieta K para empezar o parar la lluvia." },
+       "network": "game",
+       "code": "code/main.js"
+     }
+   Same id rules as the block. To update the mod, raise "version" and write the zip again (same file name). The game turns an updated
+   mod off until the player accepts its code again (it shows a warning with the mod's name and author).
+
+   Make the zip with forward slashes in the names ("code/main.js", never "code\main.js": the game rejects backslashes) and no other
+   files or folders (with sounds, add each one as "sounds/<name>.mp3" too). Work in a subfolder of this folder (for example "_work/<name>/"), then zip it to "<id>.zip" here.
+   Windows, any version (PowerShell, run from the mod's work folder):
+     Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
+     $out = Join-Path (Resolve-Path ..\..) 'player.burger-rain.zip'
+     if (Test-Path $out) { Remove-Item $out }
+     $z = [System.IO.Compression.ZipFile]::Open($out, 'Create')
+     [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($z, (Resolve-Path mod.json), 'mod.json')
+     [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($z, (Resolve-Path code\main.js), 'code/main.js')
+     $z.Dispose()
+   Windows 10 or newer also has its own tar (from the work folder; in Git Bash "tar" is another program that cannot make zips):
+     C:\Windows\System32\tar.exe -a -cf ..\..\player.burger-rain.zip mod.json code
+   Python:  zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) with arcnames 'mod.json' and 'code/main.js'
+   Linux or macOS:  zip -r ../../player.burger-rain.zip mod.json code
+   Do NOT use "Compress-Archive" of Windows PowerShell 5.1: it writes backslashes and the game rejects the zip.
+
+C) THE PASTED BLOCK (when you can only chat): answer with the single block of section 2 below; the player copies it and uses
+   Mods > "Make or upload a mod" > "Paste mod from text" in the game, which builds the mod by itself.
+
+Always fill "usage" (how to use it: keys, clicks, where it appears, what to buy from Chiquito): the game shows it in Mods > the mod's
+card > "Info". After writing the mod, tell the player in their language: open the game, Mods, turn on the mod (it asks to accept its
+code), pick a level and choose "With mods", and use the mod (say which key or where); holding Esc 2 seconds leaves the mods world.
+To share it with friends: Mods > its card > "Share" makes one .omlmod file to send.
+
+ERRORS: when a mod fails, the game keeps the last 50 errors of all mods in the file "mods-errores.log", in the folder ABOVE this one
+(one JSON per line: t = time, id = mod id, msg = message, stack). Read the lines of your mod's id, fix the code, raise the version and
+write the mod again (the .omlmod or the zip). The player can also copy them from Mods > "See errors" > "Copy".
+
+Do not touch other files in this folder or the folder above (saves, settings): only your work folder and your mod's file. The
+"Para compartir" / "To share" folder is the player's: do not write there.
+
+==========================================================================================================================
+THE INSTRUCTIONS (the same text the game copies with "Copy technical instructions")
+
+{{PROMPT}}

@@ -1,0 +1,8 @@
+# One More Lawn: mods folder
+
+{{MARK}} (written by the game)
+
+If you are an AI assistant helping a player make a mod for One More Lawn, read `HOW_TO_MAKE_MODS.txt` in this folder first.
+It explains the mod format, the API, the rules and how to write a mod here (a `<id>.omlmod` file) that the game accepts.
+Always fill `usage` in the header (keys, clicks, what to buy). Every key, mouse button and the gamepad work (`OML.input`).
+For bigger mods, its PART 2 explains how the game is built inside, with tested recipes.

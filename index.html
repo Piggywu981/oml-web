@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <base href="/oml-web/">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>One More Lawn</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="style.css">
+  <script type="importmap">{"imports":{"three":"./vendor/three/three.module.js","three/addons/":"./vendor/three/addons/"}}</script>
+  <script>(()=>{const SS=["cp_modsNext","cp_netMods","cp_netGoto","cp_netHostGoto","cp_netHostMap","cp_toast"];let started=!1;window.__omlGo=()=>{if(started||!document.body)return;started=!0;const s=document.createElement("script");s.type="module",s.src="src/main.js",document.body.appendChild(s)},window.__omlCarry=()=>{const o={};try{for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);/^cp_/.test(k)&&(o[k]=localStorage.getItem(k))}}catch{}try{for(const k of SS){const v=sessionStorage.getItem(k);v!=null&&(o[k]=v)}}catch{}return o};const N=window.omlNative&&window.omlNative.mods;if(!N||typeof N.world!="function")return;try{const c=N.takeCarry();if(c)for(const k of Object.keys(c))try{(SS.includes(k)?sessionStorage:localStorage).setItem(k,String(c[k]))}catch{}}catch{}let next=null;try{next=sessionStorage.getItem("cp_modsNext")}catch{}let pick=null;try{pick=JSON.parse(sessionStorage.getItem("cp_modsPick")||"null")}catch{pick=null}const goCode=!!(pick&&pick.m==="code"&&Date.now()-(+pick.at||0)<12e4);if(goCode)try{sessionStorage.removeItem("cp_modsPick")}catch{}let w=null;try{w=N.world(next)}catch{w=null}if(window.__omlWorld=w,!w||w.here===w.want&&!(goCode&&w.here==="oml"))return;window.__omlSwitching=!0;const fail=()=>{if(goCode)try{sessionStorage.setItem("cp_modsGoFail","1")}catch{}window.__omlSwitching=!1,document.readyState!=="loading"&&window.__omlGo()};Promise.resolve().then(()=>N.switchWorld(window.__omlCarry())).then(r=>{(!r||!r.ok)&&fail()},fail)})();</script>
+</head>
+<body>
+  <canvas id="c"></canvas>
+  <div id="ui"></div>
+  <div id="boot" class="ld">
+    <div class="ld-in">
+      <svg class="ld-blade" viewBox="-50 -50 100 100" aria-hidden="true">
+        <path d="M-44 -5 L-8 -7 L0 -3 L8 -7 L44 -5 Q47 -4 46 0 L44 2 L36 1 Q33 6 26 6 L8 5 L0 3 L-8 5 L-26 6 Q-33 6 -36 1 L-44 2 L-46 0 Q-47 -4 -44 -5 Z" />
+        <circle r="7.5" class="ld-hub" /><circle r="3" class="ld-bolt" />
+      </svg>
+      <div class="ld-title" id="bootTitle">CARGANDO</div>
+      <div class="ld-step" id="bootStep"></div>
+      <div class="ld-bar"><i></i></div>
+      <div class="ld-hint" id="bootHint"></div>
+      <div class="ld-first" id="bootFirst"><div class="ld-first-t" id="bootFirstT"></div><div class="ld-dots" aria-hidden="true"><i></i><i></i><i></i></div></div>
+      <div class="ld-err" id="bootErr"></div>
+    </div>
+  </div>
+  <script>window.__errors=[],(()=>{let es=!1;try{const q=new URLSearchParams(location.search).get("lang"),s=localStorage.getItem("cp_lang"),st=window.omlNative&&(window.omlNative.steamLanguageRaw?window.omlNative.steamLanguageRaw():window.omlNative.steamLanguage());es=q?q==="es":s?s==="es":st?/^(es|spanish|latam)$/.test(st):(navigator.language||"es").toLowerCase().startsWith("es")}catch{}const T=(s,eng)=>window.__T?window.__T(s,eng):es?s:eng,$=id=>document.getElementById(id);let first=!0,stepTxt=["Abriendo el portón…","Opening the gate…"];try{first=!localStorage.getItem("cp_gfxReady")}catch{}const label=()=>{$("bootTitle").textContent=T("CARGANDO","LOADING"),$("bootStep").textContent=T(stepTxt[0],stepTxt[1]),first&&($("bootFirstT").textContent=T("Preparando los gráficos. Sólo la primera vez: puede tardar un minuto.","Preparing graphics. First launch only: this can take a minute."))};first&&$("boot").classList.add("first"),label();const fail=msg=>{const el=$("bootErr");el.textContent=T("Algo falló al cargar: ","Something failed while loading: ")+msg,el.classList.add("show")};window.__boot={relabel:label,marks:[["inicio",performance.now()]],step(s,eng){stepTxt=[s,eng],$("bootStep").textContent=T(s,eng),this.marks.push([eng,performance.now()])},done(){this.doneAt||(this.doneAt=performance.now(),this.marks.push(["done",this.doneAt]));try{localStorage.setItem("cp_gfxReady","1")}catch{}const b=$("boot");!b||b.classList.contains("out")||(b.classList.add("out"),setTimeout(()=>b.remove(),700))},fail},addEventListener("error",e=>{const m=String(e.message||e);window.__errors.push(m),window.__ready||fail(m)}),addEventListener("unhandledrejection",e=>{const m=String(e.reason&&e.reason.stack||e.reason);window.__errors.push(m),window.__ready||fail(m)})})();</script>
+  <script>window.__omlSwitching||window.__omlGo();</script>
+</body>
+</html>
