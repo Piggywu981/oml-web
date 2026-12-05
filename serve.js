@@ -305,22 +305,7 @@ function handler(req, res, cfg) {
   status = serveFile(req, res, filePath, stat.size, cfg);
 }
 
-function main(argv) {
-  const cfg = parseArgs(argv);
-  if (cfg.help) {
-    process.stdout.write(usage());
-    return 0;
-  }
-  if (!cfg.root || !fs.existsSync(cfg.root) || !fs.statSync(cfg.root).isDirectory()) {
-    console.error(`error: web root not found: ${cfg.root}`);
-    console.error("Extract it first: node src/cli.js extract <game.pak> extracted/web --overwrite");
-    return 1;
-  }
-  if (!Number.isInteger(cfg.port) || cfg.port < 0 || cfg.port > 65535) {
-    console.error("error: --port must be 0..65535");
-    return 1;
-  }
-
+function createServer(cfg) {
   const server = http.createServer((req, res) => {
     try {
       handler(req, res, cfg);
@@ -339,6 +324,27 @@ function main(argv) {
   server.on("upgrade", (req, socket) => {
     socket.destroy();
   });
+
+  return server;
+}
+
+function main(argv) {
+  const cfg = parseArgs(argv);
+  if (cfg.help) {
+    process.stdout.write(usage());
+    return 0;
+  }
+  if (!cfg.root || !fs.existsSync(cfg.root) || !fs.statSync(cfg.root).isDirectory()) {
+    console.error(`error: web root not found: ${cfg.root}`);
+    console.error("Extract it first: node src/cli.js extract <game.pak> extracted/web --overwrite");
+    return 1;
+  }
+  if (!Number.isInteger(cfg.port) || cfg.port < 0 || cfg.port > 65535) {
+    console.error("error: --port must be 0..65535");
+    return 1;
+  }
+
+  const server = createServer(cfg);
 
   server.on("error", (err) => {
     if (err && err.code === "EADDRINUSE") {
@@ -367,4 +373,4 @@ if (require.main === module) {
   if (typeof code === "number") process.exitCode = code;
 }
 
-module.exports = { main, parseRange, isInside, MIME };
+module.exports = { main, createServer, parseRange, isInside, MIME };
